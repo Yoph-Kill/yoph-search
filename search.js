@@ -11,6 +11,7 @@
   const AUTH = "https://yoph.yoph-tools.workers.dev/";
   const AI_PAGE = "https://yoph-kill.github.io/yoph-tools/ai.html";
   const BRAVE_PROXY = "https://r.jina.ai/";
+  const DOGPILE_API = "https://www.dogpile.com/api/search";
   const TABS = ["web", "images", "news"];
   const K_TOKEN = "yoph.token";
   const K_USER = "yoph.user";
@@ -312,6 +313,72 @@
     throw new Error((failure && failure.message ? failure.message : "Brave did not answer.") + " Try again in a moment.");
   }
 
+  const dogpileCache = new Map();
+
+  const plain = (value) => {
+    const holder = document.createElement("div");
+    holder.innerHTML = String(value == null ? "" : value);
+    return (holder.textContent || "").replace(/\s+/g, " ").trim();
+  };
+
+  const dogpileRows = (data, depth = 0) => {
+    if (!data || typeof data !== "object" || depth > 3) return [];
+    if (Array.isArray(data)) return data.some((item) => item && (item.clickUrl || item.url)) ? data : [];
+    for (const key of ["results", "web", "organic", "items"]) {
+      const found = dogpileRows(data[key], depth + 1);
+      if (found.length) return found;
+    }
+    for (const value of Object.values(data)) {
+      const found = dogpileRows(value, depth + 1);
+      if (found.length) return found;
+    }
+    return [];
+  };
+
+  async function dogpileSearch(query, page = 1) {
+    const key = query.toLowerCase() + "|" + page;
+    if (dogpileCache.has(key)) return dogpileCache.get(key);
+    const res = await fetch(DOGPILE_API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ q: query, page, qadf: "moderate" }),
+    });
+    if (!res.ok) throw new Error("Dogpile answered " + res.status + ".");
+    const data = await res.json().catch(() => null);
+    const rows = [];
+    const seen = new Set();
+    for (const item of dogpileRows(data)) {
+      const url = String(item.clickUrl || item.url || "");
+      if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
+      seen.add(url);
+      rows.push({
+        title: plain(item.title) || displayUrl(url),
+        url,
+        href: url,
+        snippet: plain(item.description).slice(0, 320),
+        source: "Dogpile",
+      });
+      if (rows.length >= 24) break;
+    }
+    if (!rows.length) throw new Error("Dogpile did not return web results.");
+    const out = { results: rows, more: rows.length >= 10 };
+    dogpileCache.set(key, out);
+    return out;
+  }
+
+  async function webSearch(query, page) {
+    try {
+      return await braveSearch(query, page);
+    } catch (braveErr) {
+      try {
+        return await dogpileSearch(query, page);
+      } catch (_) {
+        const reason = String(braveErr.message || "Brave did not answer.").replace(/\s*Try again in a moment\.?$/i, "");
+        throw new Error(reason + " Dogpile did not answer either. Try again in a moment.");
+      }
+    }
+  }
+
   async function run() {
     document.body.classList.add("busy");
     hideNote();
@@ -321,7 +388,7 @@
     try {
       let data;
       if (state.tab === "web") {
-        data = await braveSearch(state.q, state.page);
+        data = await webSearch(state.q, state.page);
       } else {
         const params = new URLSearchParams({ q: state.q, tab: state.tab, page: String(state.page) });
         const res = await fetch(API + "/api/search?" + params.toString(), { headers: { Accept: "application/json" } });

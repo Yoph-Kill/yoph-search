@@ -1,8 +1,9 @@
 # Yoph Search
 
 A small, free search engine for the open web. The page is static on GitHub
-Pages; it scrapes Brave Search for the web and a Cloudflare Worker answers the
-image and news lenses. It keeps no profile unless you sign in.
+Pages; it scrapes Brave Search for the web, falls back to Dogpile, and a
+Cloudflare Worker answers the image and news lenses. It keeps no profile unless
+you sign in.
 
 **Live:** <https://yoph-kill.github.io/yoph-search/>
 
@@ -10,7 +11,7 @@ image and news lenses. It keeps no profile unless you sign in.
 
 | Lens | Sources |
 |---|---|
-| Web | Brave Search (rendered through Jina Reader) |
+| Web | Brave Search (rendered through Jina Reader), with Dogpile as a fallback |
 | Images | Openverse and Wikimedia Commons |
 | News | Google News RSS, with GDELT as a fallback |
 
@@ -22,9 +23,14 @@ free tier allows about 20 renders a minute, and the page remembers each query
 for the session.
 
 No provider needs an API key. Brave sometimes shows Jina's reader a captcha
-and Jina's free tier can answer 429; the page retries once and then asks the
-user to try again. The Worker's image and news sources can also throttle; the
-rest still answer.
+and Jina's free tier can answer 429; the page retries once, then asks Dogpile
+for the same query (`POST https://www.dogpile.com/api/search` with
+`{q, page, qadf}`). Dogpile answers with JSON, so the browser reads
+`results[].clickUrl`, `title` and `description` and keeps the same list. Dogpile
+sits behind a CloudFront WAF that answers 403 to many datacenter addresses, so
+the fallback works from a normal connection and can still fail from a blocked
+one; the page then asks the user to try again. The Worker's image and news
+sources can also throttle; the rest still answer.
 
 ## Pages
 
@@ -71,8 +77,9 @@ sent (`ai.html?ask=...`), the same mode as Yophuim's new tab.
 `worker/` is a Cloudflare Worker with one D1 database.
 
 ```
-GET  /api/search?q=&tab=&page=   image and news lenses (and a server-side
-                                  Brave fallback that Jina may rate-limit)
+GET  /api/search?q=&tab=&page=   image and news lenses, and the Web lens for
+                                  API clients (Brave through Jina Reader, then
+                                  Dogpile when Brave is blocked)
 GET  /api/me                     verify a Yoph account token
 GET  /api/history                signed-in search history
 POST /api/history                add one query

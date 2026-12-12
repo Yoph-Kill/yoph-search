@@ -2,14 +2,15 @@
  *
  * One backend for the static page. It does three things:
  *   1. asks Brave Search for the web results (rendered through Jina Reader,
- *      because Brave answers datacenter addresses with a captcha), and keeps
- *      Openverse/Commons for images, GDELT/Google News for news and the
- *      Wikipedia summary when it has one,
+ *      because Brave answers datacenter addresses with a captcha), falls back
+ *      to Dogpile, and keeps Openverse/Commons for images, GDELT/Google News
+ *      for news and the Wikipedia summary when it has one,
  *   2. checks a Yoph account token against the existing Yoph Cloud Worker,
  *   3. keeps a small search history for signed-in people in D1.
  *
- * No provider here needs a key. If Brave or the proxy is blocked, the reply
- * says so and the page shows the reason.
+ * No provider here needs a key. If Brave or the proxy is blocked, the web lens
+ * tries Dogpile; if that is blocked too, the reply says so and the page shows
+ * the reason.
  */
 
 const UA = "Mozilla/5.0 (compatible; YophSearch/1.0; +https://yoph-kill.github.io/yoph-search/)";
@@ -322,6 +323,73 @@ async function braveLens(query, page = 1) {
   return { results: rows, more: rows.length >= 10 };
 }
 
+/* Dogpile answers the same query as JSON from its own search endpoint. The
+   list sits under `results` today; the other keys and the shallow scan keep the
+   lens working if Dogpile renames it. */
+function dogpileRows(data, depth = 0) {
+  if (!data || typeof data !== "object" || depth > 3) return [];
+  if (Array.isArray(data)) {
+    return data.some((item) => item && (item.clickUrl || item.url)) ? data : [];
+  }
+  for (const key of ["results", "web", "organic", "items"]) {
+    const found = dogpileRows(data[key], depth + 1);
+    if (found.length) return found;
+  }
+  for (const value of Object.values(data)) {
+    const found = dogpileRows(value, depth + 1);
+    if (found.length) return found;
+  }
+  return [];
+}
+
+async function dogpileLens(query, page = 1) {
+  const res = await get("https://www.dogpile.com/api/search", {
+    method: "POST",
+    headers: {
+      "User-Agent": UA,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      Origin: "https://www.dogpile.com",
+      Referer: "https://www.dogpile.com/",
+    },
+    body: JSON.stringify({ q: query, page, qadf: "moderate" }),
+    timeout: 20000,
+  });
+  if (!res.ok) throw httpError(502, "Dogpile answered " + res.status + ".");
+  const data = await res.json().catch(() => null);
+  const rows = [];
+  const seen = new Set();
+  for (const item of dogpileRows(data)) {
+    const url = String(item.clickUrl || item.url || "");
+    if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
+    seen.add(url);
+    rows.push({
+      title: strip(item.title) || hostOf(url) || url,
+      url,
+      snippet: clip(strip(item.description), 320),
+      source: hostOf(url),
+    });
+    if (rows.length >= 24) break;
+  }
+  if (!rows.length) throw httpError(502, "Dogpile returned no usable web results.");
+  return { results: rows, more: rows.length >= 10 };
+}
+
+/* Brave answers datacenter addresses with a captcha now and then, so the web
+   lens falls back to Dogpile before it gives up. */
+async function webLens(query, page) {
+  try {
+    return await braveLens(query, page);
+  } catch (braveErr) {
+    try {
+      return await dogpileLens(query, page);
+    } catch (_) {
+      const reason = String(braveErr.message || "Brave did not answer.").replace(/\s*Try again in a moment\.?$/i, "");
+      throw httpError(502, reason + " Dogpile did not answer either.");
+    }
+  }
+}
+
 async function imageLens(query, page) {
   const [open, common, wiki] = await Promise.all([
     safe(openverse(query, page)),
@@ -457,7 +525,7 @@ async function search(req, env, ctx, url) {
   else if (tab === "wiki") body = await wikiLens(query, page);
   else if (tab === "site") body = await siteSearch(query, env);
   else if (tab === "ask") body = await askLens(query, bearer(req), env);
-  else body = await braveLens(query, page);
+  else body = await webLens(query, page);
 
   const payload = { query, tab, page, ...body };
   if (cacheKey) {
