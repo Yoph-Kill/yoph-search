@@ -1,0 +1,15 @@
+{
+  "name": "yoph-search-worker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloudflare Worker for Yoph Search: free-source aggregation, Yoph account checks and history.",
+  "main": "src/index.js",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "schema": "wrangler d1 execute yoph-search --remote --file=./schema.sql"
+  },
+  "devDependencies": {
+    "wrangler": "^4.173.1"
+  }
+}

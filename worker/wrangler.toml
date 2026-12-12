@@ -1,0 +1,22 @@
+name = "yoph-search"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "yoph-search"
+database_id = "f79e6972-1fb1-4afc-a833-7e43e17f524a"
+
+# Account checks go through a service binding to the existing Yoph Cloud
+# Worker. A Worker cannot fetch another Worker on the same workers.dev zone,
+# so the binding is the supported path.
+[[services]]
+binding = "YOPH"
+service = "yoph"
+
+[vars]
+AUTH_ENDPOINT = "https://yoph.yoph-tools.workers.dev/"
+SITE_INDEX = "https://yoph-kill.github.io/Website/search-index.json"
+SITE_BASE = "https://yoph-kill.github.io/Website/"
+DAILY_UPSTREAM = "3000"

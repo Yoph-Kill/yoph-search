@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Yoph Search / signal</title>
+<meta name="description" content="Yoph Search is a small, quiet search engine for the open web: Wikipedia, images, the news wire, the rooms of Yoph, and an account-backed Ask.">
+<meta name="theme-color" content="#07080f">
+<link rel="canonical" href="https://yoph-kill.github.io/yoph-search/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Yoph Search">
+<meta property="og:description" content="A small search engine for the open web. Free sources only. No tracking unless you ask it to remember.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css?v=2">
+</head>
+<body class="layout-terminal wing-signals tone-orbit" style="--glow:#7c8cff;--hot:#ff6eb4;--acid:#b6ff78">
+<div class="progress" data-progress aria-hidden="true"></div>
+
+<header class="sitebar wrap">
+  <a class="brand" href="./">yo<span>ph</span> <em>search</em></a>
+  <nav class="sitenav" aria-label="Elsewhere">
+    <a href="https://yoph-kill.github.io/Website/">The building</a>
+    <a href="https://yoph-kill.github.io/yoph-tools/">The suite</a>
+  </nav>
+  <div class="bar-tools">
+    <button class="btn ghost account-btn" type="button" data-account-open>
+      <span data-account-label>Sign in</span>
+    </button>
+  </div>
+</header>
+
+<div class="signalbar wrap">
+  <span class="signal">signal 00 / query</span>
+  <span class="crumb">Search</span>
+</div>
+
+<main class="wrap page-main">
+  <section class="hero search-hero">
+    <p class="kicker">Yoph Search / the open web, quietly</p>
+    <h1>Ask the building.</h1>
+    <p class="lede">A small search engine for the open web. It reads Wikipedia, images, the news wire and the rooms of Yoph. It keeps no profile unless you sign in and ask it to remember.</p>
+
+    <form class="search-form" role="search" action="./" method="get" data-form>
+      <label class="sr-only" for="q">Search</label>
+      <input id="q" name="q" type="search" placeholder="Search the open web, or try “quiet rooms”" autocomplete="off" spellcheck="false" data-input>
+      <button class="btn primary" type="submit">Search</button>
+    </form>
+
+    <nav class="lenses" role="tablist" aria-label="Lenses" data-lenses>
+      <button class="lens" role="tab" data-tab="web">Web</button>
+      <button class="lens" role="tab" data-tab="images">Images</button>
+      <button class="lens" role="tab" data-tab="news">News</button>
+      <button class="lens" role="tab" data-tab="wiki">Wiki</button>
+      <button class="lens" role="tab" data-tab="site">Site</button>
+      <button class="lens" role="tab" data-tab="ask">Ask <span class="lens-lock">account</span></button>
+    </nav>
+  </section>
+
+  <section class="answer" data-answer hidden></section>
+  <section class="results" data-results aria-live="polite"></section>
+  <section class="empty" data-empty hidden></section>
+  <section class="note" data-note hidden></section>
+</main>
+
+<footer class="footer wrap">
+  <div class="footer-grid">
+    <div>
+      <p class="footer-head">Yoph Search</p>
+      <a href="?q=yoph">a query about Yoph</a>
+      <a href="?q=quiet+rooms&amp;tab=site">the quiet rooms</a>
+      <a href="?q=weather&amp;tab=news">the weather, lately</a>
+    </div>
+    <div>
+      <p class="footer-head">Lenses</p>
+      <a href="?tab=images&amp;q=signal">images</a>
+      <a href="?tab=news&amp;q=signal">news</a>
+      <a href="?tab=wiki&amp;q=signal">wiki</a>
+      <a href="?tab=ask&amp;q=what+is+yoph">ask</a>
+    </div>
+    <div>
+      <p class="footer-head">Elsewhere</p>
+      <a href="https://yoph-kill.github.io/Website/">The building</a>
+      <a href="https://yoph-kill.github.io/yoph-tools/">The suite</a>
+      <a href="https://yoph-kill.github.io/yophuim/">Yophuim</a>
+    </div>
+    <div>
+      <p class="footer-head">Account</p>
+      <button class="linkish" type="button" data-account-open>sign in</button>
+      <button class="linkish" type="button" data-signout hidden>sign out</button>
+    </div>
+  </div>
+  <div class="footer-base">
+    <p>© <span data-year></span> Yoph. Yoph remains serious about the unclear.</p>
+    <p>Free sources only · no tracking · <a href="https://github.com/Yoph-Kill/yoph-search">source</a></p>
+  </div>
+</footer>
+
+<dialog class="account" data-account aria-label="Yoph account">
+  <form method="dialog" class="account-close"><button class="btn ghost" aria-label="Close account panel">esc</button></form>
+  <div class="account-body" data-account-body></div>
+</dialog>
+
+<script src="search.js?v=2"></script>
+</body>
+</html>

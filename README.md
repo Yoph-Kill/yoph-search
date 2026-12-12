@@ -1,0 +1,98 @@
+# Yoph Search
+
+A small, quiet search engine for the open web. It is a static page on GitHub
+Pages and a Cloudflare Worker behind it. It uses free sources only and keeps no
+profile unless you sign in and ask it to remember.
+
+**Live:** <https://yoph-kill.github.io/yoph-search/>
+
+## What it searches
+
+| Lens | Source | Needs an account |
+|---|---|---|
+| Web | DuckDuckGo and Mojeek when they answer, plus Wikipedia | no |
+| Images | Openverse and Wikimedia Commons | no |
+| News | the GDELT article wire | no |
+| Wiki | Wikipedia, with summaries and pictures | no |
+| Site | every room in the Yoph building | no |
+| Ask | the Yoph assistant (Gemini grounding / Tavily through Yoph Cloud) | yes |
+
+When DuckDuckGo and Mojeek refuse Cloudflare's addresses, the Web lens says so
+and offers the same query to Google, Bing, DuckDuckGo, Brave, Mojeek and
+Marginalia.
+
+## URL parameters
+
+The URL is the state, so every search can be linked or bookmarked:
+
+```
+?q=quiet+rooms              query, Web lens
+?q=signal&tab=images        Images lens
+?q=weather&tab=news         News lens
+?q=yoph&tab=wiki&page=2     second page of Wiki results
+?q=what+is+yoph&tab=ask     Ask lens (signs in first)
+```
+
+`q` is the query, `tab` is one of `web`, `images`, `news`, `wiki`, `site`,
+`ask`, and `page` is a page number from 1 to 10. The page writes these back on
+every search and restores them on load and on back/forward.
+
+## Account
+
+The account is the same Yoph account used across the Yoph Suite. Sign in from
+the header. New accounts are created on the suite's signup page
+(`https://yoph-kill.github.io/yoph-tools/signup.html`); Yoph Search only signs
+in, it does not create accounts.
+
+The page talks to the existing Yoph Cloud Worker
+(`https://yoph.yoph-tools.workers.dev/`) for `auth.login`, `auth.session` and
+`auth.logout`, and stores the session token in `localStorage` under
+`yoph.token`.
+
+Signed-in people get the Ask lens and a search history. The history is stored
+in the Yoph Search D1 database and can be cleared from the account panel.
+
+## Backend
+
+`worker/` is a Cloudflare Worker with one D1 database.
+
+```
+GET  /api/search?q=&tab=&page=   aggregate a lens
+GET  /api/me                     verify a Yoph account token
+GET  /api/history                signed-in search history
+POST /api/history                add one query
+DELETE /api/history              clear the account history
+GET  /api/health
+```
+
+It caches each lens in the Cloudflare Cache API, keeps a daily upstream
+allowance in D1 (`budget`), and verifies account tokens by calling the existing
+Yoph Cloud Worker's `auth.session` action. No provider key is required.
+
+## Local development
+
+```bash
+python3 -m http.server 12000          # the page at http://localhost:12000
+cd worker && npm install
+npx wrangler dev                      # the Worker at http://localhost:8787
+npx wrangler d1 execute yoph-search --local --file=./schema.sql
+```
+
+The page points at the deployed Worker. To use a local Worker, change `API` in
+`search.js` to `http://localhost:8787`.
+
+## Deploy
+
+```bash
+cd worker
+npx wrangler d1 execute yoph-search --remote --file=./schema.sql
+npx wrangler deploy
+```
+
+GitHub Pages serves the repository root. Push to `main`; there is no build step.
+
+## Design
+
+The page follows the Yoph design system: near-black ground, one accent triple
+per page, fluid type, mono labels, hairline borders and no framework. It is
+vanilla HTML, CSS and JavaScript, with no build step and no dependencies.
