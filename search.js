@@ -1,6 +1,6 @@
 /* Yoph Search — the browser half.
  *
- * The URL is the state: ?q= is the query, ?tab= is web|images|news and ?page=
+ * The URL is the state: ?q= is the query, ?tab= is web|images|ai and ?page=
  * is the page. The blank home only holds the bar; a query opens the results
  * page with the bar at the top. The theme is the account's suite setting.
  */
@@ -12,14 +12,33 @@
   const AI_PAGE = "https://yoph-kill.github.io/yoph-tools/ai.html";
   const BRAVE_PROXY = "https://r.jina.ai/";
   const DOGPILE_API = "https://www.dogpile.com/api/search";
-  const TABS = ["web", "images", "news"];
+  const WEATHER_GEO = "https://geocoding-api.open-meteo.com/v1/search";
+  const WEATHER_API = "https://api.open-meteo.com/v1/forecast";
+  const TRANSLATE_API = "https://api.mymemory.translated.net/get";
+  const DOWNLOADS = "https://yoph-kill.github.io/yoph-tools/downloads.html";
+  const TABS = ["web", "images"];
   const K_TOKEN = "yoph.token";
   const K_USER = "yoph.user";
   const K_THEME = "yoph.theme";
   const K_AI = "yoph-search.aimode";
+  const K_PROMO = "yoph.promo.dismissed";
 
   const $ = (sel, scope = document) => scope.querySelector(sel);
   const $$ = (sel, scope = document) => [...scope.querySelectorAll(sel)];
+
+  /* Yophuim signs in to the same account, and it puts the token in a cookie
+     on this origin so every Yoph page opens signed in. localStorage stays the
+     first choice; the cookie is the bridge. */
+  function cookieToken() {
+    const hit = document.cookie.split("; ").find((row) => row.startsWith(K_TOKEN + "="));
+    if (!hit) return "";
+    try { return decodeURIComponent(hit.slice(K_TOKEN.length + 1)); } catch (_) { return ""; }
+  }
+
+  function clearCookieToken() {
+    document.cookie = K_TOKEN + "=; Max-Age=0; path=/";
+    document.cookie = K_TOKEN + "=; Max-Age=0; path=/; domain=.yoph-kill.github.io";
+  }
 
   const state = {
     q: "",
@@ -30,7 +49,8 @@
     user: null,
     themeMode: "system",
   };
-  try { state.token = localStorage.getItem(K_TOKEN) || ""; } catch (_) { state.token = ""; }
+  try { state.token = cookieToken() || localStorage.getItem(K_TOKEN) || ""; } catch (_) { state.token = cookieToken() || ""; }
+  if (state.token) { try { localStorage.setItem(K_TOKEN, state.token); } catch (_) { /* private */ } }
   try { state.ai = localStorage.getItem(K_AI) === "1"; } catch (_) { state.ai = false; }
   try { state.themeMode = state.token ? (localStorage.getItem(K_THEME) || "system") : "system"; } catch (_) { state.themeMode = "system"; }
 
@@ -46,6 +66,7 @@
   const note = $("[data-note]");
   const pager = $("[data-pager]");
   const accountFace = $("[data-account-face]");
+  const widgets = $("[data-widgets]");
 
   const esc = (value) => String(value == null ? "" : value)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -60,7 +81,8 @@
     } catch (_) { return String(url || ""); }
   };
 
-  const ICON_SEARCH = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4.2 4.2"/></svg>';
+  /* The home bar wears the Yophuim mark from the favicon, not a magnifier. */
+  const ICON_MARK = '<img src="favicon.png" alt="" width="18" height="18">';
   const ICON_SPARKLE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 2.4l1.95 5.65L19.6 10l-5.65 1.95L12 17.6l-1.95-5.65L4.4 10l5.65-1.95z"/></svg>';
   const ICON_PERSON = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.4 3.5-5.5 7-5.5s6.2 2.1 7 5.5"/></svg>';
 
@@ -110,6 +132,7 @@
     state.token = "";
     state.user = null;
     try { localStorage.removeItem(K_TOKEN); localStorage.removeItem(K_USER); } catch (_) { /* private */ }
+    clearCookieToken();
   }
 
   async function avatarImage(ref) {
@@ -173,7 +196,7 @@
   /* AI mode ---------------------------------------------------------------- */
   function paintAI() {
     if (!modeButton || !modeIcon) return;
-    modeIcon.innerHTML = state.ai ? ICON_SPARKLE : ICON_SEARCH;
+    modeIcon.innerHTML = state.ai ? ICON_SPARKLE : ICON_MARK;
     modeIcon.title = state.ai ? "Ask Yoph AI" : "Search";
     modeButton.classList.toggle("on", state.ai);
     modeButton.setAttribute("aria-pressed", String(state.ai));
@@ -181,6 +204,14 @@
     modeButton.textContent = state.ai ? "\u00d7" : "AI mode";
     homeInput.placeholder = state.ai ? "Ask Yoph AI" : "Search the web";
     document.body.classList.toggle("ai-mode", state.ai);
+  }
+
+  /* The AI tab is not a lens: it hands the query to Yoph AI in the suite,
+     exactly as if the person had switched AI mode on before searching. */
+  function openAi(query) {
+    const q = String(query || "").trim();
+    if (!q) return;
+    window.open(AI_PAGE + "?ask=" + encodeURIComponent(q), "_blank", "noopener");
   }
 
   /* URL -------------------------------------------------------------------- */
@@ -227,15 +258,6 @@
       '<span class="image-title">' + esc(row.title || "Untitled") + "</span></a>";
   }
 
-  function newsRow(row) {
-    const meta = row.meta || row.source || "";
-    return '<article class="news-row">' +
-      '<h2><a href="' + esc(row.url) + '" target="_blank" rel="noopener">' + esc(row.title || row.url) + "</a></h2>" +
-      (meta ? '<div class="news-meta">' + esc(meta) + "</div>" : "") +
-      (row.snippet ? "<p>" + esc(row.snippet) + "</p>" : "") +
-      "</article>";
-  }
-
   function renderPager(more) {
     const show = state.page > 1 || more;
     pager.hidden = !show;
@@ -257,8 +279,6 @@
       showNote(data.note || "Nothing answered to that. Try a broader word.");
     } else if (state.tab === "images") {
       results.innerHTML = '<div class="images">' + rows.map(imageCard).join("") + "</div>";
-    } else if (state.tab === "news") {
-      results.innerHTML = '<div class="news">' + rows.map(newsRow).join("") + "</div>";
     } else {
       results.innerHTML = rows.map(resultItem).join("");
     }
@@ -419,6 +439,8 @@
     document.documentElement.dataset.page = onResults ? "results" : "home";
     document.title = onResults ? state.q + " \u2014 Yoph Search" : "Yoph Search";
     if (!onResults) {
+      widgets.hidden = true;
+      widgets.innerHTML = "";
       setTimeout(() => homeInput.focus(), 30);
       return;
     }
@@ -428,6 +450,7 @@
       button.classList.toggle("on", on);
       button.setAttribute("aria-selected", on ? "true" : "false");
     });
+    runWidgets(state.q);
     run();
   }
 
@@ -462,6 +485,10 @@
   tabs.addEventListener("click", (event) => {
     const button = event.target.closest("[data-tab]");
     if (!button) return;
+    if (button.dataset.tab === "ai") {
+      openAi(state.q);
+      return;
+    }
     go(state.q, button.dataset.tab, 1);
   });
 
@@ -471,9 +498,199 @@
     go(state.q, state.tab, parseInt(button.dataset.page, 10) || 1);
   });
 
+  /* widgets ---------------------------------------------------------------- */
+  /* A few searches have an answer that fits above the results: the weather
+     for a place, or a translation. The keywords are the whole switch; a
+     search that does not match costs nothing. */
+  const WEATHER_WORDS = /\b(weather|forecast|temperature|temp|rain|raining|snow|snowing|sunny|wind|windy|humidity|climate)\b/i;
+  const TRANSLATE_WORDS = /\b(translate|translation|how do you say|what is .+ in (?:spanish|french|german|italian|portuguese|dutch|japanese|korean|chinese|russian|arabic|hindi|turkish|polish|swedish|greek|hebrew|thai|vietnamese))\b/i;
+  const WEATHER_CODE = {
+    0: ["Clear sky", "\u2600\ufe0f"], 1: ["Mostly clear", "\ud83c\udf24\ufe0f"], 2: ["Partly cloudy", "\u26c5"],
+    3: ["Overcast", "\u2601\ufe0f"], 45: ["Fog", "\ud83c\udf2b\ufe0f"], 48: ["Rime fog", "\ud83c\udf2b\ufe0f"],
+    51: ["Light drizzle", "\ud83c\udf26\ufe0f"], 53: ["Drizzle", "\ud83c\udf26\ufe0f"], 55: ["Heavy drizzle", "\ud83c\udf26\ufe0f"],
+    61: ["Light rain", "\ud83c\udf27\ufe0f"], 63: ["Rain", "\ud83c\udf27\ufe0f"], 65: ["Heavy rain", "\ud83c\udf27\ufe0f"],
+    71: ["Light snow", "\ud83c\udf28\ufe0f"], 73: ["Snow", "\ud83c\udf28\ufe0f"], 75: ["Heavy snow", "\u2744\ufe0f"],
+    80: ["Showers", "\ud83c\udf26\ufe0f"], 81: ["Showers", "\ud83c\udf26\ufe0f"], 82: ["Heavy showers", "\u26c8\ufe0f"],
+    95: ["Thunderstorm", "\u26c8\ufe0f"], 96: ["Thunderstorm", "\u26c8\ufe0f"], 99: ["Thunderstorm", "\u26c8\ufe0f"],
+  };
+  const LANGUAGES = {
+    english: "en", spanish: "es", french: "fr", german: "de", italian: "it", portuguese: "pt",
+    dutch: "nl", polish: "pl", russian: "ru", ukrainian: "uk", turkish: "tr", arabic: "ar",
+    persian: "fa", hindi: "hi", bengali: "bn", urdu: "ur", chinese: "zh", mandarin: "zh",
+    japanese: "ja", korean: "ko", vietnamese: "vi", thai: "th", indonesian: "id", malay: "ms",
+    filipino: "tl", swahili: "sw", romanian: "ro", swedish: "sv", danish: "da", finnish: "fi",
+    czech: "cs", greek: "el", hungarian: "hu",
+  };
+
+  function weatherPlace(query) {
+    const text = String(query || "").replace(WEATHER_WORDS, " ").replace(/\b(today|tomorrow|tonight|this week|now|currently|please|the)\b/gi, " ");
+    const cleaned = text.replace(/^\s*(?:in|for|at|of)\s+/i, "").replace(/\s+/g, " ").trim();
+    return cleaned.slice(0, 60);
+  }
+
+  function translateRequest(query) {
+    const text = String(query || "").trim();
+    let match = text.match(/\btranslate\s+(.+?)\s+(?:to|into)\s+([a-z]+)\b/i);
+    if (!match) match = text.match(/\bhow do you say\s+(.+?)\s+in\s+([a-z]+)\b/i);
+    if (!match) match = text.match(/\bwhat is\s+(.+?)\s+in\s+([a-z]+)\b/i);
+    if (!match) return null;
+    const source = match[1].replace(/^["'\u201c]|["'\u201d]$/g, "").trim();
+    const target = LANGUAGES[match[2].toLowerCase()];
+    if (!source || !target) return null;
+    return { text: source, target, label: match[2].replace(/^./, (c) => c.toUpperCase()) };
+  }
+
+  function widgetCard(inner) {
+    return '<div class="widget">' + inner + "</div>";
+  }
+
+  async function weatherWidget(place) {
+    const geoRes = await fetch(WEATHER_GEO + "?name=" + encodeURIComponent(place) + "&count=1&language=en&format=json");
+    const geo = await geoRes.json().catch(() => null);
+    const hit = geo && Array.isArray(geo.results) ? geo.results[0] : null;
+    if (!hit) throw new Error("That place was not found.");
+    const params = new URLSearchParams({
+      latitude: String(hit.latitude), longitude: String(hit.longitude),
+      current: "temperature_2m,apparent_temperature,weather_code,wind_speed_10m",
+      daily: "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+      timezone: "auto", forecast_days: "4",
+    });
+    const res = await fetch(WEATHER_API + "?" + params.toString());
+    if (!res.ok) throw new Error("The weather did not answer.");
+    const data = await res.json().catch(() => null);
+    if (!data || !data.current) throw new Error("The weather did not answer.");
+    const now = data.current;
+    const code = WEATHER_CODE[now.weather_code] || ["Weather", "\ud83c\udf21\ufe0f"];
+    const placeName = [hit.name, hit.country].filter(Boolean).join(", ");
+    const days = (data.daily && data.daily.time ? data.daily.time : []).map((day, index) => {
+      const info = WEATHER_CODE[(data.daily.weather_code || [])[index]] || ["", ""];
+      const max = Math.round((data.daily.temperature_2m_max || [])[index]);
+      const min = Math.round((data.daily.temperature_2m_min || [])[index]);
+      const label = new Date(day + "T12:00:00").toLocaleDateString(undefined, { weekday: "short" });
+      return '<div class="weather-day"><span class="weather-day-name">' + esc(label) + "</span>"
+        + '<span class="weather-day-icon" aria-hidden="true">' + info[1] + "</span>"
+        + '<span class="weather-day-temp">' + max + "\u00b0 <em>" + min + "\u00b0</em></span></div>";
+    }).join("");
+    return widgetCard(
+      '<div class="widget-head"><span class="widget-kicker">Weather</span><span class="widget-place">' + esc(placeName) + "</span></div>"
+      + '<div class="weather-now"><span class="weather-icon" aria-hidden="true">' + code[1] + "</span>"
+      + '<span class="weather-temp">' + Math.round(now.temperature_2m) + "\u00b0</span>"
+      + '<span class="weather-copy"><b>' + esc(code[0]) + "</b><span>Feels like " + Math.round(now.apparent_temperature) + "\u00b0 \u00b7 Wind " + Math.round(now.wind_speed_10m) + " km/h</span></span></div>"
+      + '<div class="weather-days">' + days + "</div>"
+      + '<a class="widget-link" href="https://yoph-kill.github.io/yoph-tools/weather.html" target="_blank" rel="noopener">Open full forecast</a>'
+    );
+  }
+
+  async function translateWidget(request) {
+    const params = new URLSearchParams({ q: request.text, langpair: "Autodetect|" + request.target });
+    const res = await fetch(TRANSLATE_API + "?" + params.toString());
+    if (!res.ok) throw new Error("The translation service did not answer.");
+    const data = await res.json().catch(() => null);
+    const translated = data && data.responseData && data.responseData.translatedText;
+    if (!translated) throw new Error("No translation came back.");
+    return widgetCard(
+      '<div class="widget-head"><span class="widget-kicker">Translate to ' + esc(request.label) + '</span>'
+      + '<button class="widget-copy" type="button" data-copy="' + esc(translated) + '">Copy</button></div>'
+      + '<div class="translate-source">' + esc(request.text) + "</div>"
+      + '<div class="translate-result">' + esc(translated) + "</div>"
+    );
+  }
+
+  let widgetSeq = 0;
+
+  async function runWidgets(query) {
+    const seq = ++widgetSeq;
+    widgets.innerHTML = "";
+    widgets.hidden = true;
+    const translation = TRANSLATE_WORDS.test(query) ? translateRequest(query) : null;
+    const wantsWeather = !translation && WEATHER_WORDS.test(query);
+    const place = wantsWeather ? weatherPlace(query) : "";
+    if (!translation && !place) return;
+    widgets.hidden = false;
+    widgets.innerHTML = '<div class="widget-loading">Looking that up\u2026</div>';
+    try {
+      const html = translation ? await translateWidget(translation) : await weatherWidget(place);
+      if (seq !== widgetSeq) return;
+      widgets.innerHTML = html;
+    } catch (err) {
+      if (seq !== widgetSeq) return;
+      widgets.hidden = true;
+      widgets.innerHTML = "";
+    }
+  }
+
+  widgets.addEventListener("click", async (event) => {
+    const copy = event.target.closest("[data-copy]");
+    if (!copy) return;
+    try {
+      await navigator.clipboard.writeText(copy.dataset.copy);
+      copy.textContent = "Copied";
+      setTimeout(() => { copy.textContent = "Copy"; }, 1600);
+    } catch (_) { /* the clipboard can refuse */ }
+  });
+
+  /* Yophuim hands over its session when someone signs in or out. Reload so the
+     account icon, theme and settings come from the new account. */
+  window.addEventListener("yoph:session", (event) => {
+    const next = String(event && event.detail && event.detail.token || "");
+    if (next === state.token) return;
+    location.reload();
+  });
+
+  /* the Yophuim invitation -------------------------------------------------- */
+  function usingYophuim() {
+    return /Yophuim\//i.test(navigator.userAgent) || /Electron\//i.test(navigator.userAgent);
+  }
+
+  function onDesktop() {
+    return !/Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+      && (matchMedia("(min-width: 1000px)").matches || screen.width >= 1000);
+  }
+
+  function promoDismissed() {
+    try {
+      const at = Number(localStorage.getItem(K_PROMO) || 0);
+      return at > 0 && Date.now() - at < 14 * 24 * 60 * 60 * 1000;
+    } catch (_) { return false; }
+  }
+
+  function dismissPromo() {
+    try { localStorage.setItem(K_PROMO, String(Date.now())); } catch (_) { /* private */ }
+  }
+
+  function showPromo() {
+    if (usingYophuim() || !onDesktop() || promoDismissed()) return;
+    if (document.querySelector(".promo-scrim")) return;
+    const scrim = document.createElement("div");
+    scrim.className = "promo-scrim";
+    scrim.innerHTML = '<div class="promo" role="dialog" aria-modal="true" aria-labelledby="promo-title">'
+      + '<button class="promo-close" type="button" aria-label="Close">\u00d7</button>'
+      + '<div class="promo-mark" aria-hidden="true"><img src="favicon.png" alt="" width="34" height="34"></div>'
+      + '<h2 id="promo-title">The browser built for Yoph</h2>'
+      + '<p>Yophuim keeps your bookmarks, history and settings in your account, puts Yoph AI beside the page, and opens in a window made for this suite.</p>'
+      + '<div class="promo-actions"><a class="promo-get" href="' + DOWNLOADS + '" target="_blank" rel="noopener">Get Yophuim</a>'
+      + '<button class="promo-later" type="button">Not now</button></div>'
+      + "</div>";
+    document.body.appendChild(scrim);
+    const close = (remember) => {
+      if (remember) dismissPromo();
+      scrim.remove();
+    };
+    scrim.querySelector(".promo-close").addEventListener("click", () => close(true));
+    scrim.querySelector(".promo-later").addEventListener("click", () => close(true));
+    scrim.querySelector(".promo-get").addEventListener("click", () => close(true));
+    scrim.addEventListener("click", (event) => { if (event.target === scrim) close(true); });
+  }
+
+  function maybePromo() {
+    if (usingYophuim() || !onDesktop() || promoDismissed()) return;
+    setTimeout(showPromo, 1400);
+  }
+
   readParams();
   paintAI();
   paintAccount();
   bootAccount();
   showPage();
+  maybePromo();
 })();

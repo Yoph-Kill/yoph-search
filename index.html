@@ -17,7 +17,7 @@ try {
 </script>
 <link rel="icon" href="favicon.png" type="image/png">
 <link rel="stylesheet" href="site.css?v=1">
-<link rel="stylesheet" href="styles.css?v=12">
+<link rel="stylesheet" href="styles.css?v=14">
 </head>
 <body>
 
@@ -27,7 +27,7 @@ try {
 
 <main class="home" data-home>
   <div class="home-mark" aria-hidden="true">
-    <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4.2 4.2"/></svg>
+    <img src="favicon.png" alt="" width="34" height="34">
   </div>
   <h1 class="home-name">Yoph Search</h1>
   <form class="search" data-search="home" role="search">
@@ -48,10 +48,11 @@ try {
     <nav class="tabs" data-tabs aria-label="Search lenses">
       <button type="button" data-tab="web" class="on">Web</button>
       <button type="button" data-tab="images">Images</button>
-      <button type="button" data-tab="news">News</button>
+      <button type="button" data-tab="ai">AI mode</button>
     </nav>
   </header>
   <section class="results-wrap" aria-live="polite">
+    <div class="widgets" data-widgets hidden></div>
     <p class="results-count" data-count></p>
     <div class="results" data-results></div>
     <p class="note" data-note hidden></p>
@@ -59,6 +60,6 @@ try {
   </section>
 </main>
 
-<script src="search.js?v=17"></script>
+<script src="search.js?v=19"></script>
 </body>
 </html>

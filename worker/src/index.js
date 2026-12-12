@@ -15,8 +15,8 @@
 
 const UA = "Mozilla/5.0 (compatible; YophSearch/1.0; +https://yoph-kill.github.io/yoph-search/)";
 const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
-const TABS = ["web", "images", "news", "wiki", "site", "ask"];
-const TTL = { web: 3600, images: 21600, news: 300, wiki: 86400, site: 21600, ask: 0 };
+const TABS = ["web", "images", "wiki", "site", "ask"];
+const TTL = { web: 3600, images: 21600, wiki: 86400, site: 21600, ask: 0 };
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -574,7 +574,6 @@ async function search(req, env, ctx, url) {
 
   let body;
   if (tab === "images") body = await imageLens(query, page);
-  else if (tab === "news") body = await newsLens(query);
   else if (tab === "wiki") body = await wikiLens(query, page);
   else if (tab === "site") body = await siteSearch(query, env);
   else if (tab === "ask") body = await askLens(query, bearer(req), env);
