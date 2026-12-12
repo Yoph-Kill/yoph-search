@@ -10,6 +10,7 @@
   const API = "https://yoph-search.yoph-tools.workers.dev";
   const AUTH = "https://yoph.yoph-tools.workers.dev/";
   const AI_PAGE = "https://yoph-kill.github.io/yoph-tools/ai.html";
+  const BRAVE_PROXY = "https://r.jina.ai/";
   const TABS = ["web", "images", "news"];
   const K_TOKEN = "yoph.token";
   const K_USER = "yoph.user";
@@ -110,7 +111,24 @@
     try { localStorage.removeItem(K_TOKEN); localStorage.removeItem(K_USER); } catch (_) { /* private */ }
   }
 
-  function paintAccount() {
+  async function avatarImage(ref) {
+    const value = String(ref || "");
+    if (/^data:image\//i.test(value)) return value;
+    if (/^https?:\/\//i.test(value)) return value;
+    const match = value.match(/^file:(f_[a-z0-9]+)$/i);
+    if (!match) return "";
+    const id = match[1];
+    try { const kept = localStorage.getItem("yoph.avatar." + id); if (kept) return kept; } catch (_) { /* private */ }
+    try {
+      const data = await authCall("files.get", { ids: [id] }, state.token);
+      const hit = (data.files || [])[0];
+      const content = hit && /^data:image\//i.test(String(hit.content || "")) ? String(hit.content) : "";
+      if (content) { try { localStorage.setItem("yoph.avatar." + id, content); } catch (_) { /* full */ } }
+      return content;
+    } catch (_) { return ""; }
+  }
+
+  async function paintAccount() {
     if (!accountFace) return;
     if (!state.user) {
       accountFace.innerHTML = ICON_PERSON;
@@ -121,9 +139,15 @@
     const avatar = state.user.avatar || {};
     const name = String(state.user.displayName || state.user.username || "?").trim();
     const face = avatar.emoji && avatar.emoji !== "?" ? avatar.emoji : (name.charAt(0).toUpperCase() || "?");
-    accountFace.textContent = face;
+    const ref = avatar.image || state.user.avatarPicture || "";
+    const image = ref ? await avatarImage(ref) : "";
     accountFace.style.background = avatar.color || "var(--accent)";
     accountFace.style.color = "#fff";
+    if (image) {
+      accountFace.innerHTML = '<span class="account-fallback">' + esc(face) + '</span><img class="account-photo" src="' + esc(image) + '" alt="" onerror="this.remove()">';
+    } else {
+      accountFace.textContent = face;
+    }
   }
 
   async function bootAccount() {
@@ -190,7 +214,7 @@
 
   function resultItem(row) {
     return '<article class="result">' +
-      '<h2 class="result-title"><a href="' + esc(row.url) + '" target="_blank" rel="noopener">' + esc(row.title || row.url) + "</a></h2>" +
+      '<h2 class="result-title"><a href="' + esc(row.href || row.url) + '" target="_blank" rel="noopener">' + esc(row.title || row.url) + "</a></h2>" +
       '<div class="result-url">' + esc(displayUrl(row.url)) + "</div>" +
       (row.snippet ? '<p class="result-snippet">' + esc(row.snippet) + "</p>" : "") +
       "</article>";
@@ -240,6 +264,54 @@
     renderPager(Boolean(data.more));
   }
 
+  const braveCache = new Map();
+
+  async function braveSearch(query, page = 1) {
+    const key = query.toLowerCase() + "|" + page;
+    if (braveCache.has(key)) return braveCache.get(key);
+    let failure = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const offset = page > 1 ? "&offset=" + (page - 1) : "";
+      const target = "https://search.brave.com/search?q=" + encodeURIComponent(query) + offset + (attempt ? "&_=" + Date.now() : "");
+      try {
+        const res = await fetch(BRAVE_PROXY + target, {
+          headers: { "X-Return-Format": "html", Accept: "text/html" },
+        });
+        if (!res.ok) throw new Error("Brave answered " + res.status + ".");
+        const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+        const rows = [];
+        const seen = new Set();
+        for (const block of doc.querySelectorAll('div.snippet[data-type="web"]')) {
+          const urlText = (block.querySelector(".snippet-url") || {}).textContent || "";
+          const url = urlText.replace(/\u203a/g, "/").replace(/\s+/g, "");
+          if (!/^https?:\/\//i.test(url) || url.includes("\u2026") || seen.has(url)) continue;
+          seen.add(url);
+          const anchor = block.querySelector('a[href^="/go/"]');
+          const redirect = anchor ? "https://search.brave.com" + anchor.getAttribute("href") : "";
+          const ambiguous = urlText.split("\u203a").slice(1).some((part) => /\s/.test(part.trim()));
+          const titleEl = block.querySelector(".search-snippet-title");
+          const title = String((titleEl && (titleEl.getAttribute("title") || titleEl.textContent)) || "").trim();
+          const snippetEl = block.querySelector(".generic-snippet .content");
+          let snippet = String(snippetEl ? snippetEl.textContent : "").replace(/\s+/g, " ").trim();
+          snippet = snippet.replace(/^(?:\d+\s+(?:minute|hour|day|week|month|year)s?\s+ago|\w+\s+\d{1,2},\s+\d{4})\s*[-\u2013]\s*/i, "");
+          rows.push({ title: title || url, url, href: ambiguous && redirect ? redirect : url, snippet: snippet.slice(0, 320), source: "Brave" });
+          if (rows.length >= 24) break;
+        }
+        if (rows.length) {
+          const data = { results: rows, more: rows.length >= 10 };
+          braveCache.set(key, data);
+          return data;
+        }
+        failure = new Error("Brave did not return web results.");
+      } catch (err) {
+        failure = err;
+        if (err && /answered 429/.test(err.message)) break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+    }
+    throw new Error((failure && failure.message ? failure.message : "Brave did not answer.") + " Try again in a moment.");
+  }
+
   async function run() {
     document.body.classList.add("busy");
     hideNote();
@@ -247,10 +319,15 @@
     count.textContent = "Searching\u2026";
     pager.hidden = true;
     try {
-      const params = new URLSearchParams({ q: state.q, tab: state.tab, page: String(state.page) });
-      const res = await fetch(API + "/api/search?" + params.toString(), { headers: { Accept: "application/json" } });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error((data && data.error) || "The search did not answer.");
+      let data;
+      if (state.tab === "web") {
+        data = await braveSearch(state.q, state.page);
+      } else {
+        const params = new URLSearchParams({ q: state.q, tab: state.tab, page: String(state.page) });
+        const res = await fetch(API + "/api/search?" + params.toString(), { headers: { Accept: "application/json" } });
+        data = await res.json().catch(() => null);
+        if (!res.ok) throw new Error((data && data.error) || "The search did not answer.");
+      }
       render(data || {});
     } catch (err) {
       count.textContent = "";

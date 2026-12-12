@@ -1,15 +1,15 @@
 /* Yoph Search — the Worker.
  *
  * One backend for the static page. It does three things:
- *   1. aggregates free sources: Marginalia for the general web, then Hacker
- *      News, GitHub, arXiv, Open Library, iTunes and Wikipedia, plus
+ *   1. asks Brave Search for the web results (rendered through Jina Reader,
+ *      because Brave answers datacenter addresses with a captcha), and keeps
  *      Openverse/Commons for images, GDELT/Google News for news and the
- *      DuckDuckGo Instant Answer when it has one,
+ *      Wikipedia summary when it has one,
  *   2. checks a Yoph account token against the existing Yoph Cloud Worker,
  *   3. keeps a small search history for signed-in people in D1.
  *
- * No provider here needs a key. If one is blocked from Cloudflare's addresses,
- * the reply says so and the page offers the same query to another engine.
+ * No provider here needs a key. If Brave or the proxy is blocked, the reply
+ * says so and the page shows the reason.
  */
 
 const UA = "Mozilla/5.0 (compatible; YophSearch/1.0; +https://yoph-kill.github.io/yoph-search/)";
@@ -84,52 +84,6 @@ function hostOf(url) {
 
 /* --------------------------------------------------------------- providers */
 
-function unwrapDuck(href) {
-  const clean = String(href || "").replace(/&amp;/g, "&");
-  const at = clean.indexOf("uddg=");
-  if (at > -1) {
-    try { return decodeURIComponent(clean.slice(at + 5).split("&")[0]); } catch (_) { return ""; }
-  }
-  return /^https?:\/\//i.test(clean) ? clean : "";
-}
-
-async function duckduckgo(query) {
-  const res = await get("https://html.duckduckgo.com/html/?q=" + encodeURIComponent(query), {
-    headers: { "User-Agent": UA, Accept: "text/html" }, timeout: 7000,
-  });
-  if (!res.ok) throw httpError(502, "DuckDuckGo answered " + res.status + ".");
-  const html = (await res.text()).slice(0, 500000);
-  if (/anomaly|unusual traffic|captcha|challenge/i.test(html)) throw httpError(502, "DuckDuckGo asked to be left alone.");
-  const snippets = [...html.matchAll(/class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi)].map((m) => strip(m[1]));
-  const rows = [];
-  const seen = new Set();
-  [...html.matchAll(/<a[^>]+class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)].forEach((m, index) => {
-    const url = unwrapDuck(m[1]);
-    if (!url || seen.has(url)) return;
-    seen.add(url);
-    rows.push({ title: strip(m[2]) || url, url, snippet: snippets[index] || "", source: "DuckDuckGo" });
-  });
-  return rows.slice(0, 10);
-}
-
-async function mojeek(query) {
-  const res = await get("https://www.mojeek.com/search?q=" + encodeURIComponent(query), {
-    headers: { "User-Agent": UA, Accept: "text/html" }, timeout: 7000,
-  });
-  if (!res.ok) throw httpError(502, "Mojeek answered " + res.status + ".");
-  const html = (await res.text()).slice(0, 500000);
-  const snippets = [...html.matchAll(/<p class="s">([\s\S]*?)<\/p>/gi)].map((m) => strip(m[1]));
-  const rows = [];
-  const seen = new Set();
-  [...html.matchAll(/<a[^>]+class="ob"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)].forEach((m, index) => {
-    const url = String(m[1] || "");
-    if (!/^https?:\/\//i.test(url) || seen.has(url)) return;
-    seen.add(url);
-    rows.push({ title: strip(m[2]) || url, url, snippet: snippets[index] || "", source: "Mojeek" });
-  });
-  return rows.slice(0, 10);
-}
-
 async function wikipedia(query, limit = 10, page = 1) {
   const offset = (page - 1) * limit;
   const url = "https://en.wikipedia.org/w/api.php?action=query&generator=search"
@@ -154,146 +108,6 @@ async function wikipedia(query, limit = 10, page = 1) {
     ? { title: String(first.title || query), text: clip(first.extract, 700), url: results[0] ? results[0].url : "", source: "Wikipedia" }
     : null;
   return { results, answer, more: Boolean(data && data.continue) };
-}
-
-async function instant(query) {
-  const res = await get("https://api.duckduckgo.com/?q=" + encodeURIComponent(query)
-    + "&format=json&no_html=1&skip_disambig=1", { headers: { "User-Agent": UA }, timeout: 7000 });
-  if (!res.ok) return null;
-  const data = await res.json().catch(() => null);
-  if (!data || !data.AbstractText) return null;
-  return {
-    title: String(data.Heading || query),
-    text: clip(data.AbstractText, 700),
-    url: String(data.AbstractURL || ""),
-    source: String(data.AbstractSource || "DuckDuckGo"),
-  };
-}
-
-/* Marginalia's old front end is plain HTML, needs no key and has no browser
-   check. It is the closest thing to a general web index that answers from
-   Cloudflare, so it leads the Web lens. */
-async function marginalia(query, page = 1) {
-  const url = "https://old-search.marginalia.nu/search?query=" + encodeURIComponent(query)
-    + "&profile=corpo" + (page > 1 ? "&page=" + page : "");
-  const options = { headers: { "User-Agent": UA, Accept: "text/html" }, timeout: 7000 };
-  let res = await get(url, options);
-  if (!res.ok) throw httpError(502, "Marginalia answered " + res.status + ".");
-  let html = (await res.text()).slice(0, 900000);
-  /* The old front end occasionally returns a 1 KB error page under load.
-     One short retry usually gets the result page instead. */
-  if (!html.includes("card search-result")) {
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    res = await get(url, options);
-    if (!res.ok) throw httpError(502, "Marginalia answered " + res.status + ".");
-    html = (await res.text()).slice(0, 900000);
-  }
-  const rows = [];
-  const seen = new Set();
-  for (const block of html.split(/<section[^>]*class="card search-result"/i).slice(1)) {
-    const href = (block.match(/<a[^>]*class="title"[^>]*href="([^"]+)"/i) || [])[1];
-    const title = strip((block.match(/<a[^>]*class="title"[^>]*>([\s\S]*?)<\/a>/i) || [])[1] || "");
-    const snippet = strip((block.match(/<p class="description">([\s\S]*?)<\/p>/i) || [])[1] || "");
-    if (!href || !title) continue;
-    const clean = strip(href);
-    if (!/^https?:\/\//i.test(clean) || seen.has(clean)) continue;
-    seen.add(clean);
-    rows.push({
-      title,
-      url: clean,
-      snippet: clip(snippet, 280),
-      meta: hostOf(clean),
-      source: "Marginalia",
-    });
-  }
-  return rows.slice(0, 25);
-}
-
-async function hackerNews(query) {
-  const url = "https://hn.algolia.com/api/v1/search?query=" + encodeURIComponent(query)
-    + "&tags=story&hitsPerPage=8";
-  const res = await get(url, { headers: { "User-Agent": UA }, timeout: 8000 });
-  if (!res.ok) throw httpError(502, "Hacker News answered " + res.status + ".");
-  const data = await res.json().catch(() => null);
-  return ((data && data.hits) || []).map((hit) => {
-    const target = hit.url || ("https://news.ycombinator.com/item?id=" + hit.objectID);
-    return {
-      title: String(hit.title || hit.story_title || "Hacker News story"),
-      url: target,
-      snippet: clip(strip(hit.story_text || ""), 220),
-      meta: hostOf(target) || "news.ycombinator.com",
-      source: "Hacker News",
-    };
-  }).filter((row) => row.url);
-}
-
-async function githubRepos(query) {
-  const url = "https://api.github.com/search/repositories?q=" + encodeURIComponent(query)
-    + "&per_page=6&sort=stars&order=desc";
-  const res = await get(url, {
-    headers: { "User-Agent": UA, Accept: "application/vnd.github+json" }, timeout: 8000,
-  });
-  if (!res.ok) throw httpError(502, "GitHub answered " + res.status + ".");
-  const data = await res.json().catch(() => null);
-  return ((data && data.items) || []).map((repo) => ({
-    title: String(repo.full_name || ""),
-    url: String(repo.html_url || ""),
-    snippet: clip(repo.description || "", 240),
-    meta: "★ " + (repo.stargazers_count || 0) + (repo.language ? " · " + repo.language : ""),
-    source: "GitHub",
-  })).filter((row) => row.url);
-}
-
-async function arxiv(query) {
-  const url = "https://export.arxiv.org/api/query?search_query=all:" + encodeURIComponent(query)
-    + "&start=0&max_results=6&sortBy=relevance";
-  const res = await get(url, { headers: { "User-Agent": UA }, timeout: 10000 });
-  if (!res.ok) throw httpError(502, "arXiv answered " + res.status + ".");
-  const xml = (await res.text()).slice(0, 700000);
-  const rows = [];
-  for (const match of xml.matchAll(/<entry>([\s\S]*?)<\/entry>/gi)) {
-    const entry = match[1];
-    const title = strip(tag(entry, "title"));
-    const id = tag(entry, "id");
-    if (!title || !id) continue;
-    rows.push({
-      title,
-      url: id,
-      snippet: clip(strip(tag(entry, "summary")), 260),
-      meta: tag(entry, "published").slice(0, 10),
-      source: "arXiv",
-    });
-  }
-  return rows;
-}
-
-async function openLibrary(query) {
-  const url = "https://openlibrary.org/search.json?q=" + encodeURIComponent(query)
-    + "&limit=6&fields=key,title,author_name,first_publish_year";
-  const res = await get(url, { headers: { "User-Agent": UA }, timeout: 8000 });
-  if (!res.ok) throw httpError(502, "Open Library answered " + res.status + ".");
-  const data = await res.json().catch(() => null);
-  return ((data && data.docs) || []).map((doc) => ({
-    title: String(doc.title || ""),
-    url: "https://openlibrary.org" + String(doc.key || ""),
-    snippet: (doc.author_name || []).slice(0, 2).join(", "),
-    meta: doc.first_publish_year ? String(doc.first_publish_year) : "Open Library",
-    source: "Open Library",
-  })).filter((row) => row.title && row.url !== "https://openlibrary.org");
-}
-
-async function itunes(query) {
-  const url = "https://itunes.apple.com/search?term=" + encodeURIComponent(query) + "&limit=6&media=all";
-  const res = await get(url, { headers: { "User-Agent": UA }, timeout: 8000 });
-  if (!res.ok) throw httpError(502, "iTunes answered " + res.status + ".");
-  const data = await res.json().catch(() => null);
-  return ((data && data.results) || []).map((item) => ({
-    title: String(item.trackName || item.collectionName || ""),
-    url: String(item.trackViewUrl || item.collectionViewUrl || ""),
-    snippet: clip(item.description || "", 220),
-    meta: String(item.artistName || item.primaryGenreName || ""),
-    source: "iTunes",
-  })).filter((row) => row.title && row.url);
 }
 
 async function openverse(query, page) {
@@ -461,72 +275,51 @@ async function siteSearch(query, env) {
 
 /* ------------------------------------------------------------------ lenses */
 
-function elsewhere(query) {
-  const q = encodeURIComponent(query);
-  return [
-    { label: "Google", url: "https://www.google.com/search?q=" + q },
-    { label: "Bing", url: "https://www.bing.com/search?q=" + q },
-    { label: "DuckDuckGo", url: "https://duckduckgo.com/?q=" + q },
-    { label: "Brave", url: "https://search.brave.com/search?q=" + q },
-    { label: "Mojeek", url: "https://www.mojeek.com/search?q=" + q },
-    { label: "Marginalia", url: "https://search.marginalia.nu/search?query=" + q },
-  ];
-}
-
-async function webLens(query, page) {
-  const [marg, hn, gh, arx, books, tunes, wiki, ddgAnswer] = await Promise.all([
-    safe(marginalia(query, page)),
-    safe(hackerNews(query)),
-    safe(githubRepos(query)),
-    safe(arxiv(query)),
-    safe(openLibrary(query)),
-    safe(itunes(query)),
-    safe(wikipedia(query, 6, page)),
-    safe(instant(query)),
-  ]);
+async function braveLens(query, page = 1) {
+  const offset = page > 1 ? "&offset=" + (page - 1) : "";
+  const target = "https://search.brave.com/search?q=" + encodeURIComponent(query) + offset;
+  const res = await get("https://r.jina.ai/" + target, {
+    headers: {
+      "User-Agent": UA,
+      Accept: "text/html",
+      "X-Return-Format": "html",
+    },
+    timeout: 25000,
+  });
+  if (!res.ok) throw httpError(502, "Brave answered " + res.status + ".");
+  const html = (await res.text()).slice(0, 1200000);
+  if (!/data-type="web"/i.test(html)) {
+    throw httpError(502, /captcha|needs JavaScript|suspicious/i.test(html)
+      ? "Brave asked for a captcha."
+      : "Brave did not return web results.");
+  }
   const rows = [];
   const seen = new Set();
-  /* Cap each source, then take one from each in turn. Two Marginalia results
-     open the page, and the rest of the mix is visible without scrolling. */
-  const buckets = [
-    [(marg || []).slice(0, 12), "Marginalia"],
-    [(hn || []).slice(0, 3), "Hacker News"],
-    [(gh || []).slice(0, 3), "GitHub"],
-    [(arx || []).slice(0, 2), "arXiv"],
-    [(books || []).slice(0, 2), "Open Library"],
-    [(tunes || []).slice(0, 2), "iTunes"],
-    [((wiki && wiki.results) || []).slice(0, 3), "Wikipedia"],
-  ];
-  const take = ([list, source]) => {
-    while (list.length) {
-      const row = list.shift();
-      if (!row || !row.url || seen.has(row.url)) continue;
-      seen.add(row.url);
-      rows.push({ ...row, source: row.source || source });
-      return true;
-    }
-    return false;
-  };
-  take(buckets[0]);
-  take(buckets[0]);
-  let moved = true;
-  while (moved) {
-    moved = false;
-    for (const bucket of buckets) {
-      if (take(bucket)) moved = true;
-    }
+  const blocks = /<div class="snippet[^"]*" data-pos="\d+" data-type="web"[^>]*>([\s\S]*?)(?=<div class="snippet[^"]*" data-pos="|<\/main>|$)/gi;
+  let match;
+  while ((match = blocks.exec(html)) && rows.length < 24) {
+    const body = match[1];
+    const titleMatch = body.match(/<div class="title search-snippet-title[^"]*" title="([^"]*)">/i);
+    const urlMatch = body.match(/<cite class="snippet-url[^"]*">([\s\S]*?)<\/cite>/i);
+    const siteMatch = body.match(/<div class="desktop-small-semibold t-secondary text-ellipsis">([\s\S]*?)<\/div>/i);
+    const snippetMatch = body.match(/<div class="generic-snippet[^"]*">[\s\S]*?<div class="content[^"]*">([\s\S]*?)<\/div>/i);
+    const url = urlMatch
+      ? strip(urlMatch[1]).replace(/\s*›\s*/g, "/").replace(/\s+/g, "")
+      : "";
+    if (!/^https?:\/\//i.test(url) || url.includes("…") || seen.has(url)) continue;
+    seen.add(url);
+    let snippet = snippetMatch ? strip(snippetMatch[1]) : "";
+    snippet = snippet.replace(/^(?:\d+\s+(?:minute|hour|day|week|month|year)s?\s+ago|\w+\s+\d{1,2},\s+\d{4})\s*[-–]\s*/i, "");
+    const title = titleMatch ? strip(titleMatch[1]) : "";
+    rows.push({
+      title: title || hostOf(url) || url,
+      url,
+      snippet: clip(snippet, 320),
+      source: siteMatch ? strip(siteMatch[1]) : "Brave",
+    });
   }
-  const body = {
-    results: rows.slice(0, 24),
-    more: Boolean((marg && marg.length >= 20) || (wiki && wiki.more)),
-  };
-  const answer = ddgAnswer || (wiki && wiki.answer) || null;
-  if (answer) body.answer = answer;
-  if (!rows.length) {
-    body.note = "The open sources did not answer this time. Try another lens or one of the engines below.";
-    body.elsewhere = elsewhere(query);
-  }
-  return body;
+  if (!rows.length) throw httpError(502, "Brave returned no usable web results.");
+  return { results: rows, more: rows.length >= 10 };
 }
 
 async function imageLens(query, page) {
@@ -664,7 +457,7 @@ async function search(req, env, ctx, url) {
   else if (tab === "wiki") body = await wikiLens(query, page);
   else if (tab === "site") body = await siteSearch(query, env);
   else if (tab === "ask") body = await askLens(query, bearer(req), env);
-  else body = await webLens(query, page);
+  else body = await braveLens(query, page);
 
   const payload = { query, tab, page, ...body };
   if (cacheKey) {

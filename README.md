@@ -1,8 +1,8 @@
 # Yoph Search
 
 A small, free search engine for the open web. The page is static on GitHub
-Pages; a Cloudflare Worker aggregates the sources. It keeps no profile unless
-you sign in.
+Pages; it scrapes Brave Search for the web and a Cloudflare Worker answers the
+image and news lenses. It keeps no profile unless you sign in.
 
 **Live:** <https://yoph-kill.github.io/yoph-search/>
 
@@ -10,24 +10,29 @@ you sign in.
 
 | Lens | Sources |
 |---|---|
-| Web | Marginalia, Hacker News, GitHub, arXiv, Open Library, iTunes, Wikipedia |
+| Web | Brave Search (rendered through Jina Reader) |
 | Images | Openverse and Wikimedia Commons |
 | News | Google News RSS, with GDELT as a fallback |
 
-The Web lens is a mix, not one index. Marginalia supplies the general web;
-Hacker News adds links, GitHub adds repositories, arXiv adds papers, Open
-Library adds books, iTunes adds media and Wikipedia adds encyclopedia
-articles. Each source is capped so one fast feed cannot crowd out the rest.
+The Web lens scrapes Brave's rendered web results. Brave answers datacenter
+addresses with a captcha, so the browser asks Jina Reader to render the page
+and parses the result blocks itself. The query goes from the reader's browser
+to Jina, which keeps the Worker's shared address out of the request. Jina's
+free tier allows about 20 renders a minute, and the page remembers each query
+for the session.
 
-No provider needs an API key. Some free APIs throttle Cloudflare's shared
-addresses, so a source can drop out of a search; the rest still answer.
+No provider needs an API key. Brave sometimes shows Jina's reader a captcha
+and Jina's free tier can answer 429; the page retries once and then asks the
+user to try again. The Worker's image and news sources can also throttle; the
+rest still answer.
 
 ## Pages
 
 The home page is blank: a mark, the search bar and an AI mode toggle. It has no
 header or footer. Submitting a query opens the results page, where the same
 search bar sits at the top and the results are a clean list. The account is a
-small icon in the top right corner on both pages.
+small icon in the top right corner on both pages; it shows the account's
+picture when the account has one.
 
 Links in results open in a new tab.
 
@@ -66,7 +71,8 @@ sent (`ai.html?ask=...`), the same mode as Yophuim's new tab.
 `worker/` is a Cloudflare Worker with one D1 database.
 
 ```
-GET  /api/search?q=&tab=&page=   aggregate a lens
+GET  /api/search?q=&tab=&page=   image and news lenses (and a server-side
+                                  Brave fallback that Jina may rate-limit)
 GET  /api/me                     verify a Yoph account token
 GET  /api/history                signed-in search history
 POST /api/history                add one query
@@ -74,9 +80,10 @@ DELETE /api/history              clear the account history
 GET  /api/health
 ```
 
-It caches each lens in the Cloudflare Cache API, keeps a daily upstream
+It caches each Worker lens in the Cloudflare Cache API, keeps a daily upstream
 allowance in D1 (`budget`), and verifies account tokens through a service
-binding to the existing Yoph Cloud Worker. No provider key is required.
+binding to the existing Yoph Cloud Worker. The web results are cached in the
+page for the session. No provider key is required.
 
 ## Local development
 

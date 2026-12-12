@@ -22,11 +22,14 @@ html[data-page="results"] .home { display: none; }
 }
 .account:hover { border-color: var(--line-2); box-shadow: var(--shadow-2); transform: translateY(-1px); }
 .account-face {
+  position: relative;
   width: 100%; height: 100%; display: grid; place-items: center;
   border-radius: 50%; overflow: hidden;
   font-size: 14px; font-weight: 600; line-height: 1;
 }
 .account-face svg { width: 17px; height: 17px; }
+.account-fallback { line-height: 1; }
+.account-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
 /* blank home ------------------------------------------------------------- */
 .home {
