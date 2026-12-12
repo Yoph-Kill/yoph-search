@@ -4,7 +4,7 @@
  *   1. asks Brave Search for the web results (rendered through Jina Reader,
  *      because Brave answers datacenter addresses with a captcha), falls back
  *      to Dogpile and Bing, and keeps Openverse/Commons for images,
- *      GDELT/Google News for news and the Wikipedia summary when it has one,
+ *      the Wikipedia summary when it has one,
  *   2. checks a Yoph account token against the existing Yoph Cloud Worker,
  *   3. keeps a small search history for signed-in people in D1.
  *
@@ -147,85 +147,6 @@ async function commons(query) {
       source: "Wikimedia Commons",
     };
   }).filter((row) => row.image);
-}
-
-async function gdelt(query) {
-  const url = "https://api.gdeltproject.org/api/v2/doc/doc?query=" + encodeURIComponent(query)
-    + "&mode=artlist&maxrecords=25&format=json&sort=datedesc";
-  const res = await get(url, { headers: { "User-Agent": UA }, timeout: 15000 });
-  if (res.status === 429) return { results: [], note: "The news wire is resting. Try again in a few seconds." };
-  if (!res.ok) throw httpError(502, "The news wire answered " + res.status + ".");
-  const text = await res.text();
-  let data = null;
-  try { data = JSON.parse(text); } catch (_) { return { results: [], note: "The news wire sent something unreadable." }; }
-  const rows = ((data && data.articles) || []).map((article) => ({
-    title: String(article.title || ""),
-    url: String(article.url || ""),
-    snippet: String(article.domain || ""),
-    meta: formatSeen(article.seendate),
-    source: "GDELT",
-  }));
-  return {
-    results: rows,
-    more: false,
-    elsewhere: [{ label: "Google News", url: "https://news.google.com/search?q=" + encodeURIComponent(query) }],
-  };
-}
-
-function formatSeen(value) {
-  const text = String(value || "");
-  const match = text.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})/);
-  return match ? match[1] + "-" + match[2] + "-" + match[3] + " " + match[4] + ":" + match[5] : text;
-}
-
-function tag(xml, name) {
-  const match = xml.match(new RegExp("<" + name + "[^>]*>([\\s\\S]*?)<\\/" + name + ">", "i"));
-  if (!match) return "";
-  return strip(match[1].replace(/^<!\[CDATA\[/, "").replace(/\]\]>$/, ""));
-}
-
-function formatRssDate(value) {
-  const at = Date.parse(String(value || ""));
-  if (!at) return "";
-  return new Date(at).toISOString().slice(0, 16).replace("T", " ");
-}
-
-/* Google News RSS is the fallback when GDELT asks us to wait. It needs no key
-   and it is the same wire most readers already know. */
-async function googleNews(query) {
-  const url = "https://news.google.com/rss/search?q=" + encodeURIComponent(query)
-    + "&hl=en-US&gl=US&ceid=US:en";
-  const res = await get(url, { headers: { "User-Agent": UA }, timeout: 15000 });
-  if (!res.ok) throw httpError(502, "Google News answered " + res.status + ".");
-  const xml = (await res.text()).slice(0, 700000);
-  const rows = [];
-  for (const match of xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)) {
-    const item = match[1];
-    const title = tag(item, "title");
-    const link = tag(item, "link");
-    if (!title || !link) continue;
-    rows.push({
-      title,
-      url: link,
-      snippet: tag(item, "source"),
-      meta: formatRssDate(tag(item, "pubDate")),
-      source: "Google News",
-    });
-    if (rows.length >= 25) break;
-  }
-  return rows;
-}
-
-async function newsLens(query) {
-  /* Google News keeps the query tight; GDELT is the fallback because its
-     full-text wire is broader and noisier. */
-  const google = await safe(googleNews(query));
-  if (google && google.length) {
-    return { results: google, more: false, elsewhere: [{ label: "GDELT", url: "https://www.gdeltproject.org/" }] };
-  }
-  const wire = await safe(gdelt(query));
-  if (wire && wire.results && wire.results.length) return wire;
-  return wire || { results: [], note: "The news wire did not answer. Try again in a moment." };
 }
 
 /* ------------------------------------------------------------- site index */
