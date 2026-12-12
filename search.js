@@ -16,6 +16,7 @@
   const K_TOKEN = "yoph.token";
   const K_USER = "yoph.user";
   const K_RECENT = "yoph.search.recent";
+  const K_THEME = "yoph-search.theme";
 
   const $ = (sel, scope = document) => scope.querySelector(sel);
   const $$ = (sel, scope = document) => [...scope.querySelectorAll(sel)];
@@ -34,9 +35,8 @@
   const form = $("[data-form]");
   const lenses = $("[data-lenses]");
   const results = $("[data-results]");
-  const answerEl = $("[data-answer]");
   const emptyEl = $("[data-empty]");
-  const noteEl = $("[data-note]");
+  const pagerEl = $("[data-pager]");
   const dialog = $("[data-account]");
   const accountBody = $("[data-account-body]");
 
@@ -48,6 +48,41 @@
     try { return new URL(url).hostname.replace(/^www\./, ""); } catch (_) { return ""; }
   };
   const initialOf = (user) => String(user.displayName || user.username || "?").trim().charAt(0).toUpperCase() || "?";
+  const avatarOf = (user) => {
+    const avatar = (user && user.avatar) || {};
+    const face = avatar.emoji && avatar.emoji !== "?" ? avatar.emoji : initialOf(user || {});
+    return '<span class="avatar" style="background:' + esc(avatar.color || "#dd7e6b") + '">' + esc(face) + "</span>";
+  };
+
+  /* ------------------------------------------------------------------ theme */
+
+  function syncThemeUI() {
+    const mode = document.documentElement.dataset.theme || "light";
+    const meta = $('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", mode === "dark" ? "#131314" : "#f7f8f9");
+    const toggle = $("[data-theme-toggle]");
+    if (toggle) toggle.setAttribute("aria-label", mode === "dark" ? "Switch to light theme" : "Switch to dark theme");
+  }
+
+  function applyTheme(mode) {
+    document.documentElement.dataset.theme = mode;
+    try { localStorage.setItem(K_THEME, mode); } catch (_) { /* private mode */ }
+    syncThemeUI();
+  }
+
+  function toggleTheme() {
+    applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+  }
+
+  function toast(message) {
+    const host = $("[data-toasts]");
+    if (!host) return;
+    const el = document.createElement("div");
+    el.className = "toast";
+    el.textContent = message;
+    host.appendChild(el);
+    setTimeout(() => el.remove(), 2600);
+  }
 
   /* ------------------------------------------------------------------ URL */
 
@@ -112,36 +147,51 @@
   function syncAccountUI() {
     $$("[data-account-label]").forEach((el) => {
       if (!state.user) { el.textContent = "Sign in"; return; }
-      const avatar = state.user.avatar || {};
-      const face = avatar.emoji && avatar.emoji !== "?" ? avatar.emoji : initialOf(state.user);
-      el.innerHTML = '<span class="avatar" style="width:22px;height:22px;font-size:.78rem;background:' + esc(avatar.color || "#6b8afd") + '">' + esc(face) + "</span> " + esc(state.user.displayName || state.user.username);
+      el.innerHTML = avatarOf(state.user) +
+        '<span class="account-name">' + esc(state.user.displayName || state.user.username) + "</span>";
     });
-    $$("[data-signout]").forEach((button) => { button.hidden = !state.user; });
+    renderAccountCard();
+  }
+
+  function renderAccountCard() {
+    const card = $("[data-account-card]");
+    if (!card) return;
+    if (state.user) {
+      card.innerHTML =
+        "<h2>Your account</h2>" +
+        '<div class="account-mini">' + avatarOf(state.user) +
+        "<div><strong>" + esc(state.user.displayName || state.user.username) + "</strong><span>@" + esc(state.user.username) + "</span></div></div>" +
+        '<p class="side-sub">Ask and search history belong to this account.</p>' +
+        '<div class="side-actions"><button class="btn outline sm" type="button" data-history-clear>Clear history</button>' +
+        '<button class="btn ghost sm" type="button" data-signout>Sign out</button></div>';
+    } else {
+      card.innerHTML =
+        "<h2>Your account</h2>" +
+        '<p class="side-sub">Sign in to use Ask and keep a search history. The free lenses work without an account.</p>' +
+        '<div class="side-actions"><button class="btn outline sm" type="button" data-account-open>Sign in</button></div>';
+    }
   }
 
   function renderAccount() {
     if (!accountBody) return;
     if (state.user) {
-      const avatar = state.user.avatar || {};
-      const face = avatar.emoji && avatar.emoji !== "?" ? avatar.emoji : initialOf(state.user);
       accountBody.innerHTML =
-        '<h2>' + esc(state.user.displayName || state.user.username) + "</h2>" +
-        '<p class="sub">Signed in as @' + esc(state.user.username) + ".</p>" +
-        '<div class="profile"><span class="avatar" style="background:' + esc(avatar.color || "#6b8afd") + '">' + esc(face) + "</span>" +
+        '<h2 id="account-title">Your account</h2>' +
+        '<div class="profile">' + avatarOf(state.user) +
         "<div><strong>" + esc(state.user.displayName || state.user.username) + "</strong><span>@" + esc(state.user.username) + "</span></div></div>" +
         '<p class="sub">Ask and the search history belong to this account. The free lenses do not need it.</p>' +
-        '<div class="account-actions"><button class="btn" type="button" data-history-clear>Clear search history</button>' +
+        '<div class="account-actions"><button class="btn outline" type="button" data-history-clear>Clear search history</button>' +
         '<button class="btn ghost" type="button" data-signout>Sign out</button></div>';
     } else {
       accountBody.innerHTML =
-        "<h2>Yoph account</h2>" +
-        '<p class="sub">The same account used across the Yoph Suite. Sign in to use Ask and to keep a search history.</p>' +
+        '<h2 id="account-title">Sign in</h2>' +
+        '<p class="sub">Use your Yoph Suite account. Ask and search history need it.</p>' +
         '<form data-auth-form>' +
-        '<div class="field"><label for="a-user">Username</label><input id="a-user" name="username" autocomplete="username" required minlength="3" maxlength="24"></div>' +
-        '<div class="field"><label for="a-pass">Password</label><input id="a-pass" name="password" type="password" autocomplete="current-password" required minlength="8"></div>' +
+        '<div class="field"><label for="a-user">Username</label><input class="input" id="a-user" name="username" autocomplete="username" required minlength="3" maxlength="24"></div>' +
+        '<div class="field"><label for="a-pass">Password</label><input class="input" id="a-pass" name="password" type="password" autocomplete="current-password" required minlength="8"></div>' +
         '<p class="error" data-auth-error></p>' +
         '<button class="btn primary" type="submit" data-auth-submit>Sign in</button>' +
-        '<p class="switch">No account? <a href="https://yoph-kill.github.io/yoph-tools/signup.html" target="_blank" rel="noopener">Create one at the Yoph Suite</a>, then sign in here.</p>' +
+        '<p class="auth-switch">No account? <a href="https://yoph-kill.github.io/yoph-tools/signup.html" target="_blank" rel="noopener">Create one at the Yoph Suite</a>.</p>' +
         "</form>";
     }
   }
@@ -167,7 +217,8 @@
       const data = await authCall("auth.login", { username, password });
       saveSession(data.token, data.user, data.admin);
       renderAccount();
-      if (dialog) dialog.close();
+      toast("Signed in as " + (data.user && (data.user.displayName || data.user.username) || username) + ".");
+      if (dialog && dialog.open) dialog.close();
       if (state.tab === "ask" && state.q) run(false);
     } catch (err) {
       fail(err.message || "That did not work. Try again.");
@@ -204,6 +255,7 @@
         await fetch(API + "/api/history", { method: "DELETE", headers: { Authorization: "Bearer " + state.token } });
       } catch (_) { /* local history is already gone */ }
     }
+    toast("Search history cleared.");
     if (!state.q) showEmpty();
   }
 
@@ -214,16 +266,24 @@
     clearSession();
     if (dialog && dialog.open) dialog.close();
     renderAccount();
+    toast("Signed out.");
     if (state.tab === "ask") showEmpty("ask");
   }
 
   /* ------------------------------------------------------------------ search */
 
   function syncLenses() {
-    $$("[data-tab]", lenses).forEach((button) => {
+    $$("[data-tab]", lenses || document).forEach((button) => {
       const on = button.dataset.tab === state.tab;
+      button.classList.toggle("on", on);
       button.setAttribute("aria-selected", on ? "true" : "false");
     });
+    const chip = $("[data-tab-chip]");
+    if (chip) {
+      chip.textContent = state.tab === "wiki" ? "Wikipedia"
+        : state.tab === "site" ? "Yoph"
+        : state.tab.charAt(0).toUpperCase() + state.tab.slice(1);
+    }
   }
 
   function setBusy(value) {
@@ -233,40 +293,48 @@
   }
 
   function hidePanels() {
-    answerEl.hidden = true;
-    answerEl.innerHTML = "";
-    noteEl.hidden = true;
-    noteEl.textContent = "";
-    emptyEl.hidden = true;
+    const answerEl = $("[data-answer]");
+    const noteEl = $("[data-note]");
+    const head = $("[data-results-head]");
+    if (answerEl) { answerEl.hidden = true; answerEl.innerHTML = ""; }
+    if (noteEl) { noteEl.hidden = true; noteEl.textContent = ""; }
+    if (emptyEl) emptyEl.hidden = true;
+    if (head) head.hidden = true;
+    if (pagerEl) { pagerEl.hidden = true; pagerEl.innerHTML = ""; }
   }
 
   function showNote(message) {
+    const noteEl = $("[data-note]");
+    if (!noteEl) return;
     noteEl.hidden = false;
     noteEl.textContent = message;
   }
 
   function renderAnswer(answer) {
-    if (!answer || (!answer.text && !answer.title)) { answerEl.hidden = true; return; }
-    answerEl.hidden = false;
-    answerEl.innerHTML =
-      '<p class="eyebrow">' + esc(answer.source || "instant answer") + "</p>" +
+    const el = $("[data-answer]");
+    if (!el || !answer || (!answer.text && !answer.title)) return;
+    el.hidden = false;
+    el.innerHTML =
+      '<span class="chip accent">' + esc(answer.source || "Instant answer") + "</span>" +
       (answer.title ? "<h2>" + esc(answer.title) + "</h2>" : "") +
       (answer.text ? "<p>" + esc(answer.text) + "</p>" : "") +
-      (answer.url ? '<a href="' + esc(answer.url) + '" target="_blank" rel="noopener">read the source →</a>' : "");
+      (answer.url ? '<a href="' + esc(answer.url) + '" target="_blank" rel="noopener">Read the source</a>' : "");
   }
 
   function resultItem(row) {
     const host = hostOf(row.url);
-    const thumb = row.thumbnail
-      ? '<img class="result-thumb" src="' + esc(row.thumbnail) + '" alt="" loading="lazy" onerror="this.remove()">'
-      : "";
-    return '<article class="result' + (row.source === "Yoph" ? " site-result" : "") + '">' +
-      '<div class="result-main">' +
-      '<span class="result-source">' + esc(row.source || host || "result") + "</span>" +
-      '<h2><a href="' + esc(row.url) + '" target="_blank" rel="noopener">' + esc(row.title || row.url) + "</a></h2>" +
-      (host ? '<div class="url">' + esc(host) + "</div>" : "") +
-      (row.snippet ? '<p class="snippet">' + esc(row.snippet) + "</p>" : "") +
-      "</div>" + thumb + "</article>";
+    let path = host;
+    try {
+      const u = new URL(row.url);
+      path = u.hostname.replace(/^www\./, "") + (u.pathname === "/" ? "" : u.pathname) + (u.search || "");
+    } catch (_) { /* keep the host */ }
+    return '<article class="result">' +
+      '<div class="result-head"><span class="result-site">' + esc(host) + "</span>" +
+      '<span class="chip">' + esc(row.source || "result") + "</span></div>" +
+      '<h2 class="result-title"><a href="' + esc(row.url) + '" target="_blank" rel="noopener">' + esc(row.title || row.url) + "</a></h2>" +
+      (row.snippet ? '<p class="result-snippet">' + esc(row.snippet) + "</p>" : "") +
+      '<div class="result-url">' + esc(path) + "</div>" +
+      "</article>";
   }
 
   function imageCard(row) {
@@ -281,13 +349,33 @@
       (row.snippet ? "<p>" + esc(row.snippet) + "</p>" : "") + "</article>";
   }
 
+  function renderPager(more) {
+    if (!pagerEl) return;
+    if (!more && state.page <= 1) { pagerEl.hidden = true; pagerEl.innerHTML = ""; return; }
+    pagerEl.hidden = false;
+    pagerEl.innerHTML =
+      '<button class="btn outline sm" type="button" data-page="' + (state.page - 1) + '"' + (state.page <= 1 ? " disabled" : "") + ">Previous</button>" +
+      '<span class="chip">Page ' + state.page + "</span>" +
+      '<button class="btn outline sm" type="button" data-page="' + (state.page + 1) + '">Next</button>';
+  }
+
   function render(data) {
     hidePanels();
     renderAnswer(data.answer);
     const rows = data.results || [];
+    const head = $("[data-results-head]");
+    const count = $("[data-count]");
+    if (head) head.hidden = false;
+    if (count) {
+      count.textContent = rows.length
+        ? rows.length + " result" + (rows.length === 1 ? "" : "s") + " for \u201c" + state.q + "\u201d"
+        : data.answer
+          ? "Answer for \u201c" + state.q + "\u201d"
+          : "No results for \u201c" + state.q + "\u201d";
+    }
 
     if (!rows.length) {
-      showNote(data.note || "Nothing answered to that. Try a broader word, or another lens.");
+      if (!data.answer) showNote(data.note || "Nothing answered to that. Try a broader word, or another lens.");
     } else if (state.tab === "images") {
       results.innerHTML = '<div class="images">' + rows.map(imageCard).join("") + "</div>";
     } else if (state.tab === "news") {
@@ -300,23 +388,18 @@
 
     if (data.elsewhere && data.elsewhere.length) {
       results.insertAdjacentHTML("beforeend",
-        '<div class="note"><strong>Look elsewhere:</strong> ' +
+        '<div class="note"><strong>Search elsewhere:</strong> ' +
         data.elsewhere.map((item) => '<a href="' + esc(item.url) + '" target="_blank" rel="noopener">' + esc(item.label) + "</a>").join(" · ") +
         "</div>");
     }
 
-    if (data.more) {
-      results.insertAdjacentHTML("beforeend",
-        '<div class="pager">' +
-        '<button class="btn" type="button" data-page="' + (state.page - 1) + '"' + (state.page <= 1 ? " disabled" : "") + ">← previous</button>" +
-        '<button class="btn" type="button" data-page="' + (state.page + 1) + '">next →</button>' +
-        "</div>");
-    }
+    renderPager(Boolean(data.more));
   }
 
   async function showEmpty(mode) {
     hidePanels();
-    results.innerHTML = "";
+    if (results) results.innerHTML = "";
+    if (!emptyEl) return;
     emptyEl.hidden = false;
 
     let recent = localRecent();
@@ -334,36 +417,39 @@
     }
     if (state.q && mode !== "ask") return;
 
-    const chips = recent.length
-      ? '<div class="chips">' + recent.map((row) =>
-          '<button class="chip" type="button" data-query="' + esc(row.query) + '" data-query-tab="' + esc(row.tab || "web") + '">' + esc(row.query) + "</button>").join("") + "</div>"
-      : '<p class="lede">Nothing asked yet. Start with a word, a name, or a room.</p>';
+    if (mode === "ask") {
+      emptyEl.innerHTML =
+        "<h2>Sign in to use Ask</h2>" +
+        "<p>Ask sends the question through the Yoph assistant. The free lenses work without an account.</p>" +
+        '<button class="btn primary" type="button" data-account-open>Sign in</button>';
+      return;
+    }
+
+    const examples = [
+      { query: "quiet rooms", tab: "site" },
+      { query: "python", tab: "web" },
+      { query: "weather", tab: "news" },
+      { query: "Ada Lovelace", tab: "wiki" },
+    ];
+    const list = recent.length ? recent : examples;
     emptyEl.innerHTML =
-      "<h2>" + (mode === "ask" ? "Ask needs a Yoph account." : "Nothing asked yet.") + "</h2>" +
-      '<p class="lede">' + (mode === "ask"
-        ? "Sign in to send the question through the Yoph assistant. The free lenses work without an account."
-        : "Recent queries live on this device. Signed-in queries also live in your Yoph account, and you can clear them.") + "</p>" +
-      chips +
-      '<div class="lens-cards">' +
-      '<article class="lens-card"><h3>Web</h3><p>Wikipedia, DuckDuckGo and Mojeek, when they answer.</p></article>' +
-      '<article class="lens-card"><h3>Images</h3><p>Openverse and Wikimedia Commons, with credit.</p></article>' +
-      '<article class="lens-card"><h3>News</h3><p>The GDELT wire, most recent first.</p></article>' +
-      '<article class="lens-card"><h3>Wiki</h3><p>The Wikipedia index, with summaries and pictures.</p></article>' +
-      '<article class="lens-card"><h3>Site</h3><p>Every room in the Yoph building, found by name.</p></article>' +
-      '<article class="lens-card"><h3>Ask</h3><p>The Yoph assistant, with a Yoph account.</p></article>' +
-      "</div>";
+      "<h2>Search the open web</h2>" +
+      "<p>Try a word, a name or a room. The Web lens reads Marginalia, Hacker News, GitHub, arXiv, Open Library, iTunes and Wikipedia.</p>" +
+      '<div class="chips">' + list.map((row) =>
+        '<button class="chip" type="button" data-query="' + esc(row.query) + '" data-query-tab="' + esc(row.tab || "web") + '">' + esc(row.query) + "</button>").join("") + "</div>";
   }
 
   async function run(push = true) {
     writeParams(push);
     if (input) input.value = state.q;
     syncLenses();
+    document.body.dataset.mode = state.q ? "results" : "home";
     if (!state.q) { showEmpty(); return; }
     if (state.tab === "ask" && !state.token) { showEmpty("ask"); return; }
 
     setBusy(true);
     hidePanels();
-    results.innerHTML = '<p class="lede">Reading the signal…</p>';
+    results.innerHTML = '<div class="loading"><span class="busy-spinner"></span> Searching\u2026</div>';
     try {
       const headers = {};
       if (state.token) headers.Authorization = "Bearer " + state.token;
@@ -403,35 +489,43 @@
     });
   }
 
-  results.addEventListener("click", (event) => {
-    const pageButton = event.target.closest("[data-page]");
-    if (pageButton) {
-      const next = parseInt(pageButton.dataset.page, 10);
+  if (pagerEl) {
+    pagerEl.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-page]");
+      if (!button) return;
+      const next = parseInt(button.dataset.page, 10);
       if (next >= 1) { state.page = next; run(true); window.scrollTo({ top: 0, behavior: "smooth" }); }
-    }
-  });
+    });
+  }
 
-  emptyEl.addEventListener("click", (event) => {
-    const chip = event.target.closest("[data-query]");
-    if (!chip) return;
-    state.q = chip.dataset.query;
-    state.tab = chip.dataset.queryTab || "web";
-    state.page = 1;
-    run(true);
-  });
+  if (emptyEl) {
+    emptyEl.addEventListener("click", (event) => {
+      const chip = event.target.closest("[data-query]");
+      if (!chip) return;
+      state.q = chip.dataset.query;
+      state.tab = chip.dataset.queryTab || "web";
+      state.page = 1;
+      run(true);
+    });
+  }
 
   document.addEventListener("click", (event) => {
     if (event.target.closest("[data-account-open]")) { event.preventDefault(); openAccount(); return; }
     if (event.target.closest("[data-signout]")) { event.preventDefault(); signOut(); return; }
-    if (event.target.closest("[data-history-clear]")) { event.preventDefault(); clearHistory(); }
+    if (event.target.closest("[data-history-clear]")) { event.preventDefault(); clearHistory(); return; }
+    if (event.target.closest("[data-close]")) { event.preventDefault(); if (dialog) dialog.close(); return; }
+    if (event.target.closest("[data-theme-toggle]")) { event.preventDefault(); toggleTheme(); }
   });
 
   if (dialog) {
     dialog.addEventListener("submit", (event) => {
       const authForm = event.target.closest("[data-auth-form]");
-      if (!authForm) return; // the close form keeps its default behaviour
+      if (!authForm) return;
       event.preventDefault();
       submitAuth(authForm);
+    });
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) dialog.close();
     });
   }
 
@@ -439,19 +533,9 @@
     readParams();
     if (input) input.value = state.q;
     syncLenses();
+    document.body.dataset.mode = state.q ? "results" : "home";
     if (state.q) run(false); else showEmpty();
   });
-
-  /* reading bar + reveal */
-  function progress() {
-    const bar = $("[data-progress]");
-    if (!bar) return;
-    const max = document.documentElement.scrollHeight - window.innerHeight;
-    const update = () => { bar.style.width = max > 0 ? Math.min(100, (window.scrollY / max) * 100) + "%" : "0"; };
-    update();
-    window.addEventListener("scroll", update, { passive: true });
-    window.addEventListener("resize", update);
-  }
 
   $$("[data-year]").forEach((el) => { el.textContent = new Date().getFullYear(); });
 
@@ -459,6 +543,9 @@
   if (input) input.value = state.q;
   syncLenses();
   syncAccountUI();
-  progress();
-  restore().then(() => { if (state.q) run(false); else showEmpty(); });
+  syncThemeUI();
+  restore().then(() => {
+    document.body.dataset.mode = state.q ? "results" : "home";
+    if (state.q) run(false); else showEmpty();
+  });
 })();

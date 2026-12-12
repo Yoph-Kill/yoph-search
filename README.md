@@ -1,25 +1,29 @@
 # Yoph Search
 
-A small, quiet search engine for the open web. It is a static page on GitHub
-Pages and a Cloudflare Worker behind it. It uses free sources only and keeps no
-profile unless you sign in and ask it to remember.
+A small, free search engine for the open web. The page is static on GitHub
+Pages; a Cloudflare Worker aggregates the sources. It keeps no profile unless
+you sign in.
 
 **Live:** <https://yoph-kill.github.io/yoph-search/>
 
 ## What it searches
 
-| Lens | Source | Needs an account |
+| Lens | Sources | Needs an account |
 |---|---|---|
-| Web | DuckDuckGo and Mojeek when they answer, plus Wikipedia | no |
+| Web | Marginalia, Hacker News, GitHub, arXiv, Open Library, iTunes, Wikipedia | no |
 | Images | Openverse and Wikimedia Commons | no |
-| News | the GDELT article wire | no |
+| News | Google News RSS, with GDELT as a fallback | no |
 | Wiki | Wikipedia, with summaries and pictures | no |
 | Site | every room in the Yoph building | no |
 | Ask | the Yoph assistant (Gemini grounding / Tavily through Yoph Cloud) | yes |
 
-When DuckDuckGo and Mojeek refuse Cloudflare's addresses, the Web lens says so
-and offers the same query to Google, Bing, DuckDuckGo, Brave, Mojeek and
-Marginalia.
+The Web lens is a mix, not one index. Marginalia supplies the general web;
+Hacker News adds links, GitHub adds repositories, arXiv adds papers, Open
+Library adds books, iTunes adds media and Wikipedia adds encyclopedia
+articles. Each source is capped so one fast feed cannot crowd out the rest.
+
+No provider needs an API key. Some free APIs throttle Cloudflare's shared
+addresses, so a source can drop out of a search; the rest still answer.
 
 ## URL parameters
 
@@ -66,8 +70,8 @@ GET  /api/health
 ```
 
 It caches each lens in the Cloudflare Cache API, keeps a daily upstream
-allowance in D1 (`budget`), and verifies account tokens by calling the existing
-Yoph Cloud Worker's `auth.session` action. No provider key is required.
+allowance in D1 (`budget`), and verifies account tokens through a service
+binding to the existing Yoph Cloud Worker. No provider key is required.
 
 ## Local development
 
@@ -93,6 +97,8 @@ GitHub Pages serves the repository root. Push to `main`; there is no build step.
 
 ## Design
 
-The page follows the Yoph design system: near-black ground, one accent triple
-per page, fluid type, mono labels, hairline borders and no framework. It is
-vanilla HTML, CSS and JavaScript, with no build step and no dependencies.
+The page uses the Yoph Suite design system. `site.css` is the suite stylesheet
+from `Yoph-Kill/yoph-tools`; `styles.css` adds the search layout. White
+surfaces, the terracotta accent, Inter, pills, cards, hairline borders and a
+light/dark theme. Vanilla HTML, CSS and JavaScript, with no build step and no
+framework.
