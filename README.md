@@ -8,14 +8,11 @@ you sign in.
 
 ## What it searches
 
-| Lens | Sources | Needs an account |
-|---|---|---|
-| Web | Marginalia, Hacker News, GitHub, arXiv, Open Library, iTunes, Wikipedia | no |
-| Images | Openverse and Wikimedia Commons | no |
-| News | Google News RSS, with GDELT as a fallback | no |
-| Wiki | Wikipedia, with summaries and pictures | no |
-| Site | every room in the Yoph building | no |
-| Ask | the Yoph assistant (Gemini grounding / Tavily through Yoph Cloud) | yes |
+| Lens | Sources |
+|---|---|
+| Web | Marginalia, Hacker News, GitHub, arXiv, Open Library, iTunes, Wikipedia |
+| Images | Openverse and Wikimedia Commons |
+| News | Google News RSS, with GDELT as a fallback |
 
 The Web lens is a mix, not one index. Marginalia supplies the general web;
 Hacker News adds links, GitHub adds repositories, arXiv adds papers, Open
@@ -25,6 +22,15 @@ articles. Each source is capped so one fast feed cannot crowd out the rest.
 No provider needs an API key. Some free APIs throttle Cloudflare's shared
 addresses, so a source can drop out of a search; the rest still answer.
 
+## Pages
+
+The home page is blank: a mark, the search bar and an AI mode toggle. It has no
+header or footer. Submitting a query opens the results page, where the same
+search bar sits at the top and the results are a clean list. The account is a
+small icon in the top right corner on both pages.
+
+Links in results open in a new tab.
+
 ## URL parameters
 
 The URL is the state, so every search can be linked or bookmarked:
@@ -33,28 +39,27 @@ The URL is the state, so every search can be linked or bookmarked:
 ?q=quiet+rooms              query, Web lens
 ?q=signal&tab=images        Images lens
 ?q=weather&tab=news         News lens
-?q=yoph&tab=wiki&page=2     second page of Wiki results
-?q=what+is+yoph&tab=ask     Ask lens (signs in first)
+?q=yoph&page=2              second page of Web results
 ```
 
-`q` is the query, `tab` is one of `web`, `images`, `news`, `wiki`, `site`,
-`ask`, and `page` is a page number from 1 to 10. The page writes these back on
-every search and restores them on load and on back/forward.
+`q` is the query, `tab` is one of `web`, `images` or `news`, and `page` is a
+page number from 1 to 10. The page writes these back on every search and
+restores them on load.
 
 ## Account
 
-The account is the same Yoph account used across the Yoph Suite. Sign in from
-the header. New accounts are created on the suite's signup page
-(`https://yoph-kill.github.io/yoph-tools/signup.html`); Yoph Search only signs
-in, it does not create accounts.
+The account is the same Yoph account used across the Yoph Suite. The small icon
+in the top right opens **Settings** on the suite
+(`https://yoph-kill.github.io/yoph-tools/settings.html#account`); Yoph Search
+does not show a second sign-in form.
 
-The page talks to the existing Yoph Cloud Worker
-(`https://yoph.yoph-tools.workers.dev/`) for `auth.login`, `auth.session` and
-`auth.logout`, and stores the session token in `localStorage` under
-`yoph.token`.
+The page reads the session token the suite stores under `yoph.token`, asks the
+existing Yoph Cloud Worker for the account's settings, and follows the theme in
+`settings.prefs.theme` (`light`, `dark` or `system`). Signed out, the system
+theme is used. There is no local theme toggle.
 
-Signed-in people get the Ask lens and a search history. The history is stored
-in the Yoph Search D1 database and can be cleared from the account panel.
+AI mode on the blank home opens the suite's AI page with the question already
+sent (`ai.html?ask=...`), the same mode as Yophuim's new tab.
 
 ## Backend
 
@@ -78,27 +83,12 @@ binding to the existing Yoph Cloud Worker. No provider key is required.
 ```bash
 python3 -m http.server 12000          # the page at http://localhost:12000
 cd worker && npm install
-npx wrangler dev                      # the Worker at http://localhost:8787
-npx wrangler d1 execute yoph-search --local --file=./schema.sql
+npx wrangler dev                      # the Worker on :8787
 ```
 
-The page points at the deployed Worker. To use a local Worker, change `API` in
-`search.js` to `http://localhost:8787`.
+Deploy the Worker with
+`CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... npx wrangler deploy`.
 
-## Deploy
+## Source
 
-```bash
-cd worker
-npx wrangler d1 execute yoph-search --remote --file=./schema.sql
-npx wrangler deploy
-```
-
-GitHub Pages serves the repository root. Push to `main`; there is no build step.
-
-## Design
-
-The page uses the Yoph Suite design system. `site.css` is the suite stylesheet
-from `Yoph-Kill/yoph-tools`; `styles.css` adds the search layout. White
-surfaces, the terracotta accent, Inter, pills, cards, hairline borders and a
-light/dark theme. Vanilla HTML, CSS and JavaScript, with no build step and no
-framework.
+<https://github.com/Yoph-Kill/yoph-search>
