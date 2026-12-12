@@ -668,7 +668,7 @@
       + '<div class="promo-mark" aria-hidden="true"><img src="favicon.png" alt="" width="34" height="34"></div>'
       + '<h2 id="promo-title">The browser built for Yoph</h2>'
       + '<p>Yophuim keeps your bookmarks, history and settings in your account, puts Yoph AI beside the page, and opens in a window made for this suite.</p>'
-      + '<div class="promo-actions"><a class="promo-get" href="' + DOWNLOADS + '" target="_blank" rel="noopener">Get Yophuim</a>'
+      + '<div class="promo-actions"><a class="promo-get" href="' + DOWNLOADS + '#yophuim'" target="_blank" rel="noopener">Get Yophuim</a>'
       + '<button class="promo-later" type="button">Not now</button></div>'
       + "</div>";
     document.body.appendChild(scrim);
