@@ -3,17 +3,18 @@
  * One backend for the static page. It does three things:
  *   1. asks Brave Search for the web results (rendered through Jina Reader,
  *      because Brave answers datacenter addresses with a captcha), falls back
- *      to Dogpile, and keeps Openverse/Commons for images, GDELT/Google News
- *      for news and the Wikipedia summary when it has one,
+ *      to Dogpile and Bing, and keeps Openverse/Commons for images,
+ *      GDELT/Google News for news and the Wikipedia summary when it has one,
  *   2. checks a Yoph account token against the existing Yoph Cloud Worker,
  *   3. keeps a small search history for signed-in people in D1.
  *
  * No provider here needs a key. If Brave or the proxy is blocked, the web lens
- * tries Dogpile; if that is blocked too, the reply says so and the page shows
- * the reason.
+ * tries Dogpile and then Bing; if all three are blocked, the reply says so and
+ * the page shows the reason.
  */
 
 const UA = "Mozilla/5.0 (compatible; YophSearch/1.0; +https://yoph-kill.github.io/yoph-search/)";
+const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 const TABS = ["web", "images", "news", "wiki", "site", "ask"];
 const TTL = { web: 3600, images: 21600, news: 300, wiki: 86400, site: 21600, ask: 0 };
 
@@ -375,19 +376,71 @@ async function dogpileLens(query, page = 1) {
   return { results: rows, more: rows.length >= 10 };
 }
 
-/* Brave answers datacenter addresses with a captcha now and then, so the web
-   lens falls back to Dogpile before it gives up. */
-async function webLens(query, page) {
+/* Bing serves plain HTML results, so it needs no reader proxy. Its own links
+   are redirects with the target base64url-encoded in `u=a1...`. */
+function bingTarget(href) {
+  const link = String(href || "").replace(/&amp;/g, "&");
+  if (!/^https?:\/\//i.test(link)) return "";
+  if (!/bing\.com\/ck\/a/i.test(link)) return link;
+  const match = link.match(/[?&]u=a1([^&]+)/);
+  if (!match) return "";
+  const b64 = match[1].replace(/-/g, "+").replace(/_/g, "/");
   try {
-    return await braveLens(query, page);
-  } catch (braveErr) {
+    return atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4));
+  } catch (_) {
+    return "";
+  }
+}
+
+async function bingLens(query, page = 1) {
+  const target = "https://www.bing.com/search?q=" + encodeURIComponent(query) +
+    "&first=" + ((page - 1) * 10 + 1) + "&count=10";
+  const res = await get(target, {
+    headers: {
+      "User-Agent": BROWSER_UA,
+      Accept: "text/html,application/xhtml+xml",
+      "Accept-Language": "en-US,en;q=0.9",
+    },
+    timeout: 20000,
+  });
+  if (!res.ok) throw httpError(502, "Bing answered " + res.status + ".");
+  const html = (await res.text()).slice(0, 1200000);
+  const rows = [];
+  const seen = new Set();
+  for (const block of html.split('<li class="b_algo"').slice(1)) {
+    if (rows.length >= 24) break;
+    const head = block.match(/<h2[^>]*>[\s\S]*?<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+    if (!head) continue;
+    const url = bingTarget(head[1]);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    const caption = block.match(/<div class="b_caption"[^>]*>[\s\S]*?<p[^>]*>([\s\S]*?)<\/p>/i);
+    const snippet = strip(caption ? caption[1] : "").replace(/(?:\s*(?:Read more|…))+\s*$/i, "");
+    rows.push({
+      title: strip(head[2]) || hostOf(url) || url,
+      url,
+      snippet: clip(snippet, 320),
+      source: hostOf(url),
+    });
+  }
+  if (!rows.length) throw httpError(502, "Bing returned no usable web results.");
+  /* Bing answers `first=11` with the first page again for non-browser clients,
+     so this lens only ever has one page of results. */
+  return { results: rows, more: false };
+}
+
+/* Brave answers datacenter addresses with a captcha now and then, so the web
+   lens falls back to Dogpile and then to Bing before it gives up. */
+async function webLens(query, page) {
+  const failures = [];
+  for (const lens of [braveLens, dogpileLens, bingLens]) {
     try {
-      return await dogpileLens(query, page);
-    } catch (_) {
-      const reason = String(braveErr.message || "Brave did not answer.").replace(/\s*Try again in a moment\.?$/i, "");
-      throw httpError(502, reason + " Dogpile did not answer either.");
+      return await lens(query, page);
+    } catch (err) {
+      failures.push(String((err && err.message) || "did not answer").replace(/\s*Try again in a moment\.?$/i, ""));
     }
   }
+  throw httpError(502, failures[0] + " The backup lenses did not answer either.");
 }
 
 async function imageLens(query, page) {

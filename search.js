@@ -366,17 +366,27 @@
     return out;
   }
 
+  async function workerWebSearch(query, page) {
+    const params = new URLSearchParams({ q: query, tab: "web", page: String(page) });
+    const res = await fetch(API + "/api/search?" + params.toString(), { headers: { Accept: "application/json" } });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error((data && data.error) || "The backup search answered " + res.status + ".");
+    if (!data || !Array.isArray(data.results) || !data.results.length) {
+      throw new Error("The backup search did not return web results.");
+    }
+    return data;
+  }
+
   async function webSearch(query, page) {
-    try {
-      return await braveSearch(query, page);
-    } catch (braveErr) {
+    const failures = [];
+    for (const lens of [braveSearch, dogpileSearch, workerWebSearch]) {
       try {
-        return await dogpileSearch(query, page);
-      } catch (_) {
-        const reason = String(braveErr.message || "Brave did not answer.").replace(/\s*Try again in a moment\.?$/i, "");
-        throw new Error(reason + " Dogpile did not answer either. Try again in a moment.");
+        return await lens(query, page);
+      } catch (err) {
+        failures.push(String((err && err.message) || "did not answer").replace(/\s*Try again in a moment\.?$/i, ""));
       }
     }
+    throw new Error(failures[0] + " The backup searches did not answer either. Try again in a moment.");
   }
 
   async function run() {

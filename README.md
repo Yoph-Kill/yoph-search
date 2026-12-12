@@ -1,9 +1,9 @@
 # Yoph Search
 
 A small, free search engine for the open web. The page is static on GitHub
-Pages; it scrapes Brave Search for the web, falls back to Dogpile, and a
-Cloudflare Worker answers the image and news lenses. It keeps no profile unless
-you sign in.
+Pages; it scrapes Brave Search for the web, falls back to Dogpile and then to
+Bing, and a Cloudflare Worker answers the image and news lenses. It keeps no
+profile unless you sign in.
 
 **Live:** <https://yoph-kill.github.io/yoph-search/>
 
@@ -11,7 +11,7 @@ you sign in.
 
 | Lens | Sources |
 |---|---|
-| Web | Brave Search (rendered through Jina Reader), with Dogpile as a fallback |
+| Web | Brave Search (rendered through Jina Reader), then Dogpile, then Bing |
 | Images | Openverse and Wikimedia Commons |
 | News | Google News RSS, with GDELT as a fallback |
 
@@ -28,9 +28,18 @@ for the same query (`POST https://www.dogpile.com/api/search` with
 `{q, page, qadf}`). Dogpile answers with JSON, so the browser reads
 `results[].clickUrl`, `title` and `description` and keeps the same list. Dogpile
 sits behind a CloudFront WAF that answers 403 to many datacenter addresses, so
-the fallback works from a normal connection and can still fail from a blocked
-one; the page then asks the user to try again. The Worker's image and news
-sources can also throttle; the rest still answer.
+the page asks it directly, from the reader's own connection.
+
+If that fails too the page asks the Worker for the same query and the Worker
+scrapes Bing (`https://www.bing.com/search?q=...&first=...`). Bing renders its
+results in plain HTML, so no reader proxy is involved; the Worker decodes
+Bing's `bing.com/ck/a?u=a1<base64>` redirects back to the real URLs. Bing
+answers datacenter addresses, which is why it is the server-side lens. It
+answers `first=11` with the first page again for anything that is not a real
+browser, so this last fallback has one page of results and no next page.
+
+Only if all three are blocked does the page ask the user to try again. The
+Worker's image and news sources can also throttle; the rest still answer.
 
 ## Pages
 
@@ -78,8 +87,8 @@ sent (`ai.html?ask=...`), the same mode as Yophuim's new tab.
 
 ```
 GET  /api/search?q=&tab=&page=   image and news lenses, and the Web lens for
-                                  API clients (Brave through Jina Reader, then
-                                  Dogpile when Brave is blocked)
+                                  API clients and the page's last fallback
+                                  (Brave through Jina Reader, Dogpile, Bing)
 GET  /api/me                     verify a Yoph account token
 GET  /api/history                signed-in search history
 POST /api/history                add one query
