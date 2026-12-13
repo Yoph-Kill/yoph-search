@@ -1,3 +1,5 @@
+import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v=6";
+
 /* Yoph Search — the browser half.
  *
  * The URL is the state: ?q= is the query, ?tab= is web|images|ai and ?page=
@@ -72,87 +74,6 @@
   const esc = (value) => String(value == null ? "" : value)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-
-  const TRACKING_PARAMS = new Set([
-    "msockid", "gclid", "fbclid", "mc_cid", "mc_eid", "cmpid", "oc",
-    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
-    "at_medium", "at_campaign", "ref_src", "ref_url",
-  ]);
-  const MS_HOST = /(^|\.)(?:microsoft\.com|microsoft365\.com|msn\.com|bing\.com|office\.com|office\.net|live\.com|outlook\.com|windows\.com|windowsupdate\.com|microsoftonline\.com|sharepoint\.com|xbox\.com|azure\.com)$/i;
-  const MS_QUERY = /\b(?:microsoft|windows(?:\s+(?:10|11|8|7|xp|vista|server|update|os|laptop|pc|computer|download|activation|key|iso|install|installer|defender|terminal|powershell|explorer|search|store|media|player|movie|photos|calendar|mail|copilot|365))?|msn|bing|outlook|excel|onedrive|sharepoint|xbox|azure|powerpoint|microsoft\s*365|office\s*365|microsoft\s*office|ms\s*office|office\s+(?:suite|app|software|install|download|update|login|365)|microsoft\s*word|ms\s*word|microsoft\s*teams|visual\s*studio|surface\s*(?:pro|laptop|book|go|hub)|copilot|internet\s*explorer|microsoft\s*edge)\b/i;
-
-  function bingTarget(href) {
-    const link = String(href || "").replace(/&amp;/g, "&");
-    if (!/^https?:\/\//i.test(link)) return "";
-    if (!/bing\.com\/ck\/a/i.test(link)) return link;
-    const match = link.match(/[?&]u=a1([^&]+)/);
-    if (!match) return "";
-    const b64 = match[1].replace(/-/g, "+").replace(/_/g, "/");
-    try { return atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)); } catch (_) { return ""; }
-  }
-
-  function cleanUrl(value) {
-    const raw = String(value == null ? "" : value).replace(/&amp;/g, "&").trim();
-    try {
-      const url = new URL(raw);
-      if (/(^|\.)bing\.com$/i.test(url.hostname)) {
-        if (/\/news\/apiclick\.aspx$/i.test(url.pathname)) {
-          const target = url.searchParams.get("url");
-          if (target && /^https?:\/\//i.test(target)) return cleanUrl(target);
-        }
-        if (/^\/ck\/a/i.test(url.pathname)) {
-          const target = bingTarget(raw);
-          if (target) return cleanUrl(target);
-        }
-      }
-      for (const key of [...url.searchParams.keys()]) {
-        if (TRACKING_PARAMS.has(key.toLowerCase())) url.searchParams.delete(key);
-      }
-      url.hash = "";
-      return url.toString();
-    } catch (_) { return raw; }
-  }
-
-  function hostOf(url) {
-    try { return new URL(url).hostname.replace(/^www\./, ""); } catch (_) { return ""; }
-  }
-
-  /* Bing and other engines rank Microsoft-owned pages high for nearly every
-     query. Keep them where they belong: when the query is not about Microsoft,
-     demote them and drop them once enough independent results exist. */
-  function rankResults(rows, query, keepMicrosoft = 2, allowMicrosoftFallback = true) {
-    const list = Array.isArray(rows) ? rows : [];
-    const aboutMicrosoft = MS_QUERY.test(String(query || ""));
-    const seen = new Set();
-    const cleaned = [];
-    for (const row of list) {
-      if (!row || typeof row !== "object") continue;
-      const url = cleanUrl(row.url || row.href || "");
-      const href = cleanUrl(row.href || row.url || "") || url;
-      if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
-      seen.add(url);
-      cleaned.push({ ...row, url, href });
-    }
-    if (aboutMicrosoft) return cleaned;
-    const keep = [];
-    const microsoft = [];
-    for (const row of cleaned) {
-      if (MS_HOST.test(hostOf(row.url))) microsoft.push(row);
-      else keep.push(row);
-    }
-    const ranked = keep.length >= 5 ? keep : keep.concat(microsoft.slice(0, keepMicrosoft));
-    if (ranked.length) return ranked;
-    return allowMicrosoftFallback ? cleaned : [];
-  }
-
-  const displayUrl = (url) => {
-    try {
-      const u = new URL(cleanUrl(url));
-      const host = u.hostname.replace(/^www\./, "");
-      const path = u.pathname === "/" ? "" : u.pathname;
-      return host + path + (u.search || "");
-    } catch (_) { return String(url || ""); }
-  };
 
   /* The home bar wears the Yophuim mark from the favicon, not a magnifier. */
   const ICON_MARK = '<img src="favicon.png" alt="" width="18" height="18">';
@@ -462,10 +383,16 @@
   }
 
   const braveCache = new Map();
+  const dogpileCache = new Map();
+  let braveDownUntil = 0;
+  let dogpileDownUntil = 0;
+  const downFor = (ms) => Date.now() + ms;
+  const timeoutSignal = (ms) => (typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined);
 
   async function braveSearch(query, page = 1) {
     const key = query.toLowerCase() + "|" + page;
     if (braveCache.has(key)) return braveCache.get(key);
+    if (Date.now() < braveDownUntil) throw new Error("Brave is unavailable.");
     let failure = null;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const offset = page > 1 ? "&offset=" + (page - 1) : "";
@@ -473,6 +400,7 @@
       try {
         const res = await fetch(BRAVE_PROXY + target, {
           headers: { "X-Return-Format": "html", Accept: "text/html" },
+          signal: timeoutSignal(12000),
         });
         if (!res.ok) throw new Error("Brave answered " + res.status + ".");
         const doc = new DOMParser().parseFromString(await res.text(), "text/html");
@@ -502,14 +430,15 @@
         failure = new Error("Brave did not return web results.");
       } catch (err) {
         failure = err;
-        if (err && /answered 429/.test(err.message)) break;
+        if (err && /answered (?:401|403|429)/.test(err.message)) {
+          braveDownUntil = downFor(5 * 60 * 1000);
+          break;
+        }
       }
-      await new Promise((resolve) => setTimeout(resolve, 1200));
+      await new Promise((resolve) => setTimeout(resolve, 700));
     }
     throw new Error((failure && failure.message ? failure.message : "Brave did not answer.") + " Try again in a moment.");
   }
-
-  const dogpileCache = new Map();
 
   const plain = (value) => {
     const holder = document.createElement("div");
@@ -534,12 +463,17 @@
   async function dogpileSearch(query, page = 1) {
     const key = query.toLowerCase() + "|" + page;
     if (dogpileCache.has(key)) return dogpileCache.get(key);
+    if (Date.now() < dogpileDownUntil) throw new Error("Dogpile is unavailable.");
     const res = await fetch(DOGPILE_API, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ q: query, page, qadf: "moderate" }),
+      signal: timeoutSignal(10000),
     });
-    if (!res.ok) throw new Error("Dogpile answered " + res.status + ".");
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403 || res.status === 429) dogpileDownUntil = downFor(5 * 60 * 1000);
+      throw new Error("Dogpile answered " + res.status + ".");
+    }
     const data = await res.json().catch(() => null);
     const rows = [];
     const seen = new Set();
@@ -564,7 +498,7 @@
 
   async function workerWebSearch(query, page) {
     const params = new URLSearchParams({ q: query, tab: "web", page: String(page) });
-    const res = await fetch(API + "/api/search?" + params.toString(), { headers: { Accept: "application/json" } });
+    const res = await fetch(API + "/api/search?" + params.toString(), { headers: { Accept: "application/json" }, signal: timeoutSignal(15000) });
     const data = await res.json().catch(() => null);
     if (!res.ok) throw new Error((data && data.error) || "The backup search answered " + res.status + ".");
     if (!data || !Array.isArray(data.results) || !data.results.length) {
@@ -575,11 +509,12 @@
 
   async function webSearch(query, page) {
     const failures = [];
+    const asked = providerQuery(query);
     for (const lens of [braveSearch, dogpileSearch, workerWebSearch]) {
       try {
-        const data = await lens(query, page);
+        const data = await lens(asked, page);
         if (data && Array.isArray(data.results)) {
-          data.results = rankResults(data.results, query, 2, true);
+          data.results = rankResults(data.results, query, { keepMicrosoft: 2, allowMicrosoftFallback: true });
           data.more = Boolean(data.more && data.results.length >= 10);
         }
         return data;
@@ -1380,7 +1315,7 @@
     const res = await fetch(API + "/api/search?" + params.toString(), { headers: { Accept: "application/json" } });
     const data = await res.json().catch(() => null);
     if (!res.ok) throw new Error((data && data.error) || "The news did not answer.");
-    const rows = rankResults(data && Array.isArray(data.results) ? data.results : [], request.query, 0, false).slice(0, 5);
+    const rows = rankResults(data && Array.isArray(data.results) ? data.results : [], request.query, { keepMicrosoft: 0, allowMicrosoftFallback: false }).slice(0, 5);
     if (!rows.length) throw new Error("No headlines came back.");
     const list = rows.map((row) => {
       const meta = [row.source, row.published ? timeAgo(row.published) : ""].filter(Boolean).join(" · ");

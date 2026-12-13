@@ -42,13 +42,29 @@ browser, so this last fallback has one page of results and no next page.
 Only if all three are blocked does the page ask the user to try again. The
 Worker's image sources can also throttle; the rest still answer.
 
-Every list is cleaned before it is shown. Tracking parameters such as
-`msockid` and `utm_*` are removed, Bing's redirect links are resolved to the
+Every list is cleaned and ranked before it is shown. Tracking parameters such
+as `msockid` and `utm_*` are removed, Bing's redirect links are resolved to the
 publisher, and Microsoft-owned pages (`microsoft.com`, `msn.com`, `bing.com`
 and friends) are demoted. When the query is not about Microsoft and at least
 five independent results exist, those pages are dropped, so a Bing fallback
 cannot fill the page with Microsoft links. The same rule keeps the news card
 on publisher stories instead of MSN or Bing wrappers.
+
+Ranking starts from the provider's order but does not trust it. A result also
+earns points for covering the query words, for a matching title and URL, for an
+authoritative host, and for the site the query names. Spam farms, aggregator
+wrappers, login pages on other queries and social pages are pushed down, while
+reference, health, science, weather, review and coding sources rise for the
+matching intent. One site is capped at two results so a single domain cannot
+fill the page. Weather and recipe queries drop results for the wrong place or
+dish, and a result that matches almost none of the query is dropped instead of
+being shown as a false answer.
+
+Two small query helpers keep the providers focused without changing the page:
+`weather london` is asked as `london weather forecast`, `recipe pancakes` as
+`pancakes recipe`, and a thin coding answer is retried once as
+`git rebase tutorial` or `react useEffect example`. Both helpers live in
+`ranking.js`, next to the ranking code, and are covered by the tests.
 
 ## Pages
 
@@ -147,6 +163,9 @@ python3 -m http.server 12000          # the page at http://localhost:12000
 cd worker && npm install
 npx wrangler dev                      # the Worker on :8787
 ```
+
+From the repository root, `npm test` runs the ranking tests against the
+common-search fixtures in `tests/fixtures/`.
 
 Deploy the Worker with
 `CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... npx wrangler deploy`.

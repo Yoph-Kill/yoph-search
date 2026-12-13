@@ -1,0 +1,10 @@
+{
+  "name": "yoph-search",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Static Yoph Search page and shared result ranking tests.",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}

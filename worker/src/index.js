@@ -13,6 +13,8 @@
  * the page shows the reason.
  */
 
+import { bingTarget, cleanUrl, focusQuery, hostOf, isThin, providerQuery, rankResults } from "../../ranking.js";
+
 const UA = "Mozilla/5.0 (compatible; YophSearch/1.0; +https://yoph-kill.github.io/yoph-search/)";
 const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 const TABS = ["web", "images", "wiki", "site", "ask", "news"];
@@ -82,76 +84,6 @@ function clip(value, max) {
 
 function xmlText(value) {
   return strip(String(value == null ? "" : value).replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1"));
-}
-
-function hostOf(url) {
-  try { return new URL(url).hostname.replace(/^www\./, ""); } catch (_) { return ""; }
-}
-
-const TRACKING_PARAMS = new Set([
-  "msockid", "gclid", "fbclid", "mc_cid", "mc_eid", "cmpid", "oc",
-  "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
-  "at_medium", "at_campaign", "ref_src", "ref_url",
-]);
-
-const MS_HOST = /(^|\.)(?:microsoft\.com|microsoft365\.com|msn\.com|bing\.com|office\.com|office\.net|live\.com|outlook\.com|windows\.com|windowsupdate\.com|microsoftonline\.com|sharepoint\.com|xbox\.com|azure\.com)$/i;
-
-const MS_QUERY = /\b(?:microsoft|windows(?:\s+(?:10|11|8|7|xp|vista|server|update|os|laptop|pc|computer|download|activation|key|iso|install|installer|defender|terminal|powershell|explorer|search|store|media|player|movie|photos|calendar|mail|copilot|365))?|msn|bing|outlook|excel|onedrive|sharepoint|xbox|azure|powerpoint|microsoft\s*365|office\s*365|microsoft\s*office|ms\s*office|office\s+(?:suite|app|software|install|download|update|login|365)|microsoft\s*word|ms\s*word|microsoft\s*teams|visual\s*studio|surface\s*(?:pro|laptop|book|go|hub)|copilot|internet\s*explorer|microsoft\s*edge)\b/i;
-
-/* Search engines decorate outbound links with tracking parameters, and Bing
-   News wraps every story in its own redirect. Strip both so a result points
-   at the publisher instead of at a Microsoft host. */
-function cleanUrl(value) {
-  const raw = String(value == null ? "" : value).replace(/&amp;/g, "&").trim();
-  try {
-    const url = new URL(raw);
-    if (/(^|\.)bing\.com$/i.test(url.hostname)) {
-      if (/\/news\/apiclick\.aspx$/i.test(url.pathname)) {
-        const target = url.searchParams.get("url");
-        if (target && /^https?:\/\//i.test(target)) return cleanUrl(target);
-      }
-      if (/^\/ck\/a/i.test(url.pathname)) {
-        const target = bingTarget(raw);
-        if (target) return cleanUrl(target);
-      }
-    }
-    for (const key of [...url.searchParams.keys()]) {
-      if (TRACKING_PARAMS.has(key.toLowerCase())) url.searchParams.delete(key);
-    }
-    url.hash = "";
-    return url.toString();
-  } catch (_) {
-    return raw;
-  }
-}
-
-/* Microsoft's engines rank Microsoft's own pages high for nearly every query.
-   Keep those pages where they belong: when the query is not about Microsoft,
-   demote them and drop them once enough independent results exist. */
-function rankResults(rows, query, options = {}) {
-  const list = Array.isArray(rows) ? rows : [];
-  const aboutMicrosoft = MS_QUERY.test(String(query || ""));
-  const seen = new Set();
-  const cleaned = [];
-  for (const row of list) {
-    if (!row || typeof row !== "object") continue;
-    const url = cleanUrl(row.url || row.href || "");
-    const href = cleanUrl(row.href || row.url || "") || url;
-    if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
-    seen.add(url);
-    cleaned.push({ ...row, url, href });
-  }
-  if (aboutMicrosoft) return cleaned;
-  const keep = [];
-  const microsoft = [];
-  for (const row of cleaned) {
-    if (MS_HOST.test(hostOf(row.url))) microsoft.push(row);
-    else keep.push(row);
-  }
-  const allowance = options.keepMicrosoft == null ? 2 : options.keepMicrosoft;
-  const ranked = keep.length >= 5 ? keep : keep.concat(microsoft.slice(0, allowance));
-  if (ranked.length) return ranked;
-  return options.allowMicrosoftFallback === false ? [] : cleaned;
 }
 
 /* --------------------------------------------------------------- providers */
@@ -373,22 +305,6 @@ async function dogpileLens(query, page = 1) {
   return { results: rows, more: rows.length >= 10 };
 }
 
-/* Bing serves plain HTML results, so it needs no reader proxy. Its own links
-   are redirects with the target base64url-encoded in `u=a1...`. */
-function bingTarget(href) {
-  const link = String(href || "").replace(/&amp;/g, "&");
-  if (!/^https?:\/\//i.test(link)) return "";
-  if (!/bing\.com\/ck\/a/i.test(link)) return link;
-  const match = link.match(/[?&]u=a1([^&]+)/);
-  if (!match) return "";
-  const b64 = match[1].replace(/-/g, "+").replace(/_/g, "/");
-  try {
-    return atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4));
-  } catch (_) {
-    return "";
-  }
-}
-
 async function bingLens(query, page = 1) {
   const target = "https://www.bing.com/search?q=" + encodeURIComponent(query) +
     "&first=" + ((page - 1) * 10 + 1) + "&count=10";
@@ -504,13 +420,50 @@ async function newsLens(query) {
   throw httpError(502, failures[0] || "No news came back.");
 }
 
+/* MDN's own search answers web-platform questions when Bing returns a generic
+   language page. It is only a thin-answer fallback, so a normal Brave result
+   never waits for it. */
+const MDN_QUERY = /\b(?:javascript|js|typescript|css|html|dom|web\s*api|array|object|string|function|promise|async|await|fetch|map|filter|reduce|event|element|node|useeffect|usestate|usememo|usecallback|useref|usecontext|usereducer)\b/i;
+
+async function mdnLens(query) {
+  const target = "https://developer.mozilla.org/api/v1/search?q=" + encodeURIComponent(query) + "&locale=en-US";
+  const res = await get(target, { headers: { "User-Agent": UA, Accept: "application/json" }, timeout: 8000 });
+  if (!res.ok) throw httpError(502, "MDN answered " + res.status + ".");
+  const data = await res.json().catch(() => null);
+  const documents = (data && data.documents) || [];
+  return documents.slice(0, 3).map((doc) => ({
+    title: String(doc.title || "MDN"),
+    url: "https://developer.mozilla.org" + String(doc.mdn_url || ""),
+    snippet: clip(strip(doc.summary || ""), 280),
+    source: "MDN",
+  })).filter((row) => /^https:\/\/developer\.mozilla\.org\//.test(row.url));
+}
+
 /* Brave answers datacenter addresses with a captcha now and then, so the web
    lens falls back to Dogpile and then to Bing before it gives up. */
 async function webLens(query, page) {
   const failures = [];
+  const asked = providerQuery(query);
   for (const lens of [braveLens, dogpileLens, bingLens]) {
     try {
-      const data = await lens(query, page);
+      let data = await lens(asked, page);
+      if (lens === bingLens && page === 1 && isThin(data.results, query)) {
+        const focus = focusQuery(query);
+        if (focus && focus !== asked) {
+          try {
+            const second = await lens(focus, page);
+            if (second.results.length && (!isThin(second.results, query) || second.results.length > data.results.length)) {
+              data = second;
+            }
+          } catch (_) { /* keep the first answer */ }
+        }
+        if (MDN_QUERY.test(query)) {
+          try {
+            const docs = await mdnLens(query);
+            if (docs.length) data = { ...data, results: docs.concat(data.results) };
+          } catch (_) { /* the Bing answer is still there */ }
+        }
+      }
       const results = rankResults(data.results, query, { keepMicrosoft: 2 });
       return { ...data, results, more: Boolean(data.more && results.length >= 10) };
     } catch (err) {
@@ -635,7 +588,7 @@ async function search(req, env, ctx, url) {
 
   const cacheable = tab !== "ask";
   const cacheKey = cacheable
-    ? new Request("https://yoph-search-cache.internal/v3/" + tab + "/" + page + "/" + encodeURIComponent(query.toLowerCase()), { method: "GET" })
+    ? new Request("https://yoph-search-cache.internal/v10/" + tab + "/" + page + "/" + encodeURIComponent(query.toLowerCase()), { method: "GET" })
     : null;
   if (cacheKey) {
     const hit = await caches.default.match(cacheKey);

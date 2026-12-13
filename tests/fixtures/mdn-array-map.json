@@ -1,0 +1,65 @@
+{
+  "query": "javascript array map",
+  "results": [
+    {
+      "title": "Array.prototype.map()",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/map",
+      "snippet": "The map() method of Array instances creates a new array populated with the results of calling a provided function on every element in the calling array.",
+      "source": "MDN"
+    },
+    {
+      "title": "TypedArray.prototype.map()",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/TypedArray/map",
+      "snippet": "The map() method of TypedArray instances creates a new typed array populated with the results of calling a provided function on every element in the calling typed array. This method has the same algorithm as Array.prototype.map().",
+      "source": "MDN"
+    },
+    {
+      "title": "Array.prototype.flatMap()",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/flatMap",
+      "snippet": "The flatMap() method of Array instances returns a new array formed by applying a given callback function to each element of the array, and then flattening the result by one level. It is identical to a map() followed by a flat() of depth 1 (arr.map(...args).flat()), but slightly m",
+      "source": "MDN"
+    },
+    {
+      "title": "JavaScript",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript",
+      "snippet": "JavaScript (JS) is a lightweight interpreted (or just-in-time compiled) programming language with first-class functions. While it is most well-known as the scripting language for Web pages, many non-browser environments also use it, such as Node.js, Apache CouchDB and Adobe Acrob",
+      "source": "MDN"
+    },
+    {
+      "title": "Map",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map",
+      "snippet": "The Map object holds key-value pairs and remembers the original insertion order of the keys. Any value (both objects and primitive values) may be used as either a key or a value.",
+      "source": "MDN"
+    },
+    {
+      "title": "Array",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array",
+      "snippet": "The Array object, as with arrays in other programming languages, enables storing a collection of multiple items under a single variable name, and has members for performing common array operations.",
+      "source": "MDN"
+    },
+    {
+      "title": "WeakMap",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap",
+      "snippet": "A WeakMap is a collection of key/value pairs whose keys must be objects or non-registered symbols, with values of any arbitrary JavaScript type, and which does not create strong references to its keys. That is, an object's presence as a key in a WeakMap does not prevent the objec",
+      "source": "MDN"
+    },
+    {
+      "title": "JavaScript reference",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference",
+      "snippet": "The JavaScript reference serves as a repository of facts about the JavaScript language. The entire language is described here in detail. As you write JavaScript code, you'll refer to these pages often (thus the title \"JavaScript reference\").",
+      "source": "MDN"
+    },
+    {
+      "title": "Map.groupBy()",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/groupBy",
+      "snippet": "The Map.groupBy() static method groups the elements of a given iterable using the values returned by a provided callback function. The final returned Map uses the unique values from the test function as keys, which can be used to get the array of elements in each group.",
+      "source": "MDN"
+    },
+    {
+      "title": "<map> HTML image map element",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/map",
+      "snippet": "The HTML element is used with elements to define an image map (a clickable link area).",
+      "source": "MDN"
+    }
+  ]
+}
