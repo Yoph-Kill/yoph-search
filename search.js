@@ -486,7 +486,13 @@
     const button = event.target.closest("[data-tab]");
     if (!button) return;
     if (button.dataset.tab === "ai") {
-      openAi(state.q);
+      if (state.q) { openAi(state.q); return; }
+      /* On the blank home page there is no query to hand over yet, so the tab
+         becomes the same AI switch as the one inside the bar. */
+      state.ai = true;
+      try { localStorage.setItem(K_AI, "1"); } catch (_) { /* private */ }
+      paintAI();
+      homeInput.focus();
       return;
     }
     go(state.q, button.dataset.tab, 1);
@@ -523,8 +529,15 @@
   };
 
   function weatherPlace(query) {
-    const text = String(query || "").replace(WEATHER_WORDS, " ").replace(/\b(today|tomorrow|tonight|this week|now|currently|please|the)\b/gi, " ");
-    const cleaned = text.replace(/^\s*(?:in|for|at|of)\s+/i, "").replace(/\s+/g, " ").trim();
+    const text = String(query || "").replace(/\b(?:weather|forecast|temperature|temp|rain|raining|snow|snowing|sunny|wind|windy|humidity|climate)\b/gi, " ")
+      .replace(/\b(today|tomorrow|tonight|this week|now|currently|please)\b/gi, " ");
+    const cleaned = text
+      .replace(/^\s*(?:how(?:'s| is)|what(?:'s| is)?|will it|is it|does it)\s+(?:(?:going to|gonna)\s+)?(?:be\s+)?/i, " ")
+      .replace(/^\s*the\s+/i, " ")
+      .replace(/\blike\b/gi, " ")
+      .replace(/^\s*(?:in|for|at|of)\s+/i, " ")
+      .replace(/[?!.]+$/, "")
+      .replace(/\s+/g, " ").trim();
     return cleaned.slice(0, 60);
   }
 
@@ -544,13 +557,9 @@
     return '<div class="widget">' + inner + "</div>";
   }
 
-  async function weatherWidget(place) {
-    const geoRes = await fetch(WEATHER_GEO + "?name=" + encodeURIComponent(place) + "&count=1&language=en&format=json");
-    const geo = await geoRes.json().catch(() => null);
-    const hit = geo && Array.isArray(geo.results) ? geo.results[0] : null;
-    if (!hit) throw new Error("That place was not found.");
+  async function weatherAt(latitude, longitude, placeName) {
     const params = new URLSearchParams({
-      latitude: String(hit.latitude), longitude: String(hit.longitude),
+      latitude: String(latitude), longitude: String(longitude),
       current: "temperature_2m,apparent_temperature,weather_code,wind_speed_10m",
       daily: "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
       timezone: "auto", forecast_days: "4",
@@ -561,7 +570,6 @@
     if (!data || !data.current) throw new Error("The weather did not answer.");
     const now = data.current;
     const code = WEATHER_CODE[now.weather_code] || ["Weather", "\ud83c\udf21\ufe0f"];
-    const placeName = [hit.name, hit.country].filter(Boolean).join(", ");
     const days = (data.daily && data.daily.time ? data.daily.time : []).map((day, index) => {
       const info = WEATHER_CODE[(data.daily.weather_code || [])[index]] || ["", ""];
       const max = Math.round((data.daily.temperature_2m_max || [])[index]);
@@ -572,13 +580,48 @@
         + '<span class="weather-day-temp">' + max + "\u00b0 <em>" + min + "\u00b0</em></span></div>";
     }).join("");
     return widgetCard(
-      '<div class="widget-head"><span class="widget-kicker">Weather</span><span class="widget-place">' + esc(placeName) + "</span></div>"
+      '<div class="widget-head"><span class="widget-kicker">Weather</span><span class="widget-place">' + esc(placeName || "Current location") + "</span></div>"
       + '<div class="weather-now"><span class="weather-icon" aria-hidden="true">' + code[1] + "</span>"
       + '<span class="weather-temp">' + Math.round(now.temperature_2m) + "\u00b0</span>"
       + '<span class="weather-copy"><b>' + esc(code[0]) + "</b><span>Feels like " + Math.round(now.apparent_temperature) + "\u00b0 \u00b7 Wind " + Math.round(now.wind_speed_10m) + " km/h</span></span></div>"
       + '<div class="weather-days">' + days + "</div>"
       + '<a class="widget-link" href="https://yoph-kill.github.io/yoph-tools/weather.html" target="_blank" rel="noopener">Open full forecast</a>'
     );
+  }
+
+  async function weatherWidget(place) {
+    const geoRes = await fetch(WEATHER_GEO + "?name=" + encodeURIComponent(place) + "&count=1&language=en&format=json");
+    const geo = await geoRes.json().catch(() => null);
+    const hit = geo && Array.isArray(geo.results) ? geo.results[0] : null;
+    if (!hit) throw new Error("That place was not found.");
+    return weatherAt(hit.latitude, hit.longitude, [hit.name, hit.country].filter(Boolean).join(", "));
+  }
+
+  /* A bare "weather" asks for where the person is. The browser's location is
+     the best answer; when it is refused, the network's rough city is enough
+     for a forecast. */
+  async function currentWeather() {
+    const position = await new Promise((resolve) => {
+      if (!navigator.geolocation) { resolve(null); return; }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
+        () => resolve(null),
+        { timeout: 7000, maximumAge: 10 * 60 * 1000 },
+      );
+    });
+    if (position) return weatherAt(position.lat, position.lon, "Current location");
+    for (const url of ["https://ipwho.is/", "https://ipapi.co/json/"]) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) continue;
+        const data = await res.json().catch(() => null);
+        const lat = Number(data && data.latitude);
+        const lon = Number(data && data.longitude);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        return weatherAt(lat, lon, [data.city || data.region, data.country || data.country_name].filter(Boolean).join(", "));
+      } catch (_) { /* try the next one */ }
+    }
+    throw new Error("No location was available.");
   }
 
   async function translateWidget(request) {
@@ -605,11 +648,12 @@
     const translation = TRANSLATE_WORDS.test(query) ? translateRequest(query) : null;
     const wantsWeather = !translation && WEATHER_WORDS.test(query);
     const place = wantsWeather ? weatherPlace(query) : "";
-    if (!translation && !place) return;
+    if (!translation && !wantsWeather) return;
     widgets.hidden = false;
     widgets.innerHTML = '<div class="widget-loading">Looking that up\u2026</div>';
     try {
-      const html = translation ? await translateWidget(translation) : await weatherWidget(place);
+      const html = translation ? await translateWidget(translation)
+        : place ? await weatherWidget(place) : await currentWeather();
       if (seq !== widgetSeq) return;
       widgets.innerHTML = html;
     } catch (err) {

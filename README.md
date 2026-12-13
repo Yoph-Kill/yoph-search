@@ -2,7 +2,7 @@
 
 A small, free search engine for the open web. The page is static on GitHub
 Pages; it scrapes Brave Search for the web, falls back to Dogpile and then to
-Bing, and a Cloudflare Worker answers the image and news lenses. It keeps no
+Bing, and a Cloudflare Worker answers the image lens. It keeps no
 profile unless you sign in.
 
 **Live:** <https://yoph-kill.github.io/yoph-search/>
@@ -13,7 +13,6 @@ profile unless you sign in.
 |---|---|
 | Web | Brave Search (rendered through Jina Reader), then Dogpile, then Bing |
 | Images | Openverse and Wikimedia Commons |
-| News | Google News RSS, with GDELT as a fallback |
 
 The Web lens scrapes Brave's rendered web results. Brave answers datacenter
 addresses with a captcha, so the browser asks Jina Reader to render the page
@@ -39,7 +38,7 @@ answers `first=11` with the first page again for anything that is not a real
 browser, so this last fallback has one page of results and no next page.
 
 Only if all three are blocked does the page ask the user to try again. The
-Worker's image and news sources can also throttle; the rest still answer.
+Worker's image sources can also throttle; the rest still answer.
 
 ## Pages
 
@@ -58,13 +57,17 @@ The URL is the state, so every search can be linked or bookmarked:
 ```
 ?q=quiet+rooms              query, Web lens
 ?q=signal&tab=images        Images lens
-?q=weather&tab=news         News lens
 ?q=yoph&page=2              second page of Web results
 ```
 
-`q` is the query, `tab` is one of `web`, `images` or `news`, and `page` is a
+`q` is the query, `tab` is `web` or `images`, and `page` is a
 page number from 1 to 10. The page writes these back on every search and
-restores them on load.
+restores them on load. The **AI mode** tab is not a lens: it hands the query
+to Yoph AI in the suite (`ai.html?ask=...`) and opens the conversation there.
+
+A search for weather or a translation shows a small answer card above the
+results. The card is chosen by keywords, needs no account, and can be closed
+by changing the query.
 
 ## Account
 
@@ -86,7 +89,7 @@ sent (`ai.html?ask=...`), the same mode as Yophuim's new tab.
 `worker/` is a Cloudflare Worker with one D1 database.
 
 ```
-GET  /api/search?q=&tab=&page=   image and news lenses, and the Web lens for
+GET  /api/search?q=&tab=&page=   image lens, and the Web lens for
                                   API clients and the page's last fallback
                                   (Brave through Jina Reader, Dogpile, Bing)
 GET  /api/me                     verify a Yoph account token
