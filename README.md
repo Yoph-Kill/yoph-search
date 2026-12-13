@@ -57,11 +57,10 @@ The URL is the state, so every search can be linked or bookmarked:
 ```
 ?q=quiet+rooms              query, Web lens
 ?q=signal&tab=images        Images lens
-?q=signal&tab=ai            AI mode, opens the suite AI with the query
 ?q=yoph&page=2              second page of Web results
 ```
 
-`q` is the query, `tab` is `web`, `images` or `ai`, and `page` is a
+`q` is the query, `tab` is `web` or `images`, and `page` is a
 page number from 1 to 10. The page writes these back on every search and
 restores them on load. The **AI mode** tab is not a lens: it hands the query
 to Yoph AI in the suite (`ai.html?ask=...`) and opens the conversation there.
