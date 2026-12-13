@@ -13,7 +13,8 @@ profile unless you sign in.
 |---|---|
 | Web | Brave Search (rendered through Jina Reader), then Dogpile, then Bing |
 | Images | Openverse and Wikimedia Commons |
-| News | Answer card only: Google News RSS, then Bing News (publisher links only), then BBC top stories |
+| News | Keyword card above results (no news tab): Google News RSS, then Bing News (publisher links only), then BBC top stories |
+
 
 The Web lens scrapes Brave's rendered web results. Brave answers datacenter
 addresses with a captcha, so the browser asks Jina Reader to render the page
