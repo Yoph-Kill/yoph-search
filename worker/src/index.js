@@ -1,19 +1,20 @@
 /* Yoph Search — the Worker.
  *
  * One backend for the static page. It does three things:
- *   1. asks Brave Search for the web results (rendered through Jina Reader,
- *      because Brave answers datacenter addresses with a captcha), falls back
- *      to Dogpile and Bing, and keeps Openverse/Commons for images,
- *      the Wikipedia summary when it has one,
+ *   1. answers the web lens by merging several scrapes — Bing's HTML page and
+ *      RSS feed, Wikipedia's own search and Marginalia — and falls back to
+ *      Brave (through Jina) and Dogpile when that page is thin, then ranks the
+ *      merged list with reference sites such as Wikipedia lifted; keeps
+ *      Openverse/Commons for images and the Wikipedia summary when it has one,
  *   2. checks a Yoph account token against the existing Yoph Cloud Worker,
  *   3. keeps a small search history for signed-in people in D1.
  *
- * No provider here needs a key. If Brave or the proxy is blocked, the web lens
- * tries Dogpile and then Bing; if all three are blocked, the reply says so and
- * the page shows the reason.
+ * No provider here needs a key. Bing and Wikipedia are the reliable sources
+ * from Cloudflare's network; Brave and Dogpile are best-effort. If every web
+ * source is blocked, the reply says so and the page shows the reason.
  */
 
-import { bingTarget, cleanUrl, focusQuery, hostOf, isThin, providerQuery, rankResults } from "../../ranking.js";
+import { bingTarget, cleanUrl, focusQuery, hostOf, inspectQuery, isThin, providerQuery, rankResults, rankWebResults } from "../../ranking.js";
 
 const UA = "Mozilla/5.0 (compatible; YophSearch/1.0; +https://yoph-kill.github.io/yoph-search/)";
 const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
@@ -215,7 +216,7 @@ async function braveLens(query, page = 1) {
       Accept: "text/html",
       "X-Return-Format": "html",
     },
-    timeout: 25000,
+    timeout: 12000,
   });
   if (!res.ok) throw httpError(502, "Brave answered " + res.status + ".");
   const html = (await res.text()).slice(0, 1200000);
@@ -283,7 +284,7 @@ async function dogpileLens(query, page = 1) {
       Referer: "https://www.dogpile.com/",
     },
     body: JSON.stringify({ q: query, page, qadf: "moderate" }),
-    timeout: 20000,
+    timeout: 10000,
   });
   if (!res.ok) throw httpError(502, "Dogpile answered " + res.status + ".");
   const data = await res.json().catch(() => null);
@@ -340,6 +341,69 @@ async function bingLens(query, page = 1) {
   /* Bing answers `first=11` with the first page again for non-browser clients,
      so this lens only ever has one page of results. */
   return { results: rows, more: false };
+}
+
+/* Bing also serves its result list as RSS. That feed is cleaner than the HTML
+   page (no ads, no "Copilot in Outlook" promo blocks) and parses the same way
+   as the news feeds, so it is a second, independent Bing scrape. */
+async function bingRssLens(query, page = 1) {
+  const first = (page - 1) * 10 + 1;
+  const target = "https://www.bing.com/search?q=" + encodeURIComponent(query)
+    + "&format=rss&count=20&first=" + first;
+  const res = await get(target, {
+    headers: { "User-Agent": BROWSER_UA, Accept: "application/rss+xml, application/xml, text/xml" },
+    timeout: 15000,
+  });
+  if (!res.ok) throw httpError(502, "Bing RSS answered " + res.status + ".");
+  const rows = rssRows(await res.text(), 20);
+  if (!rows.length) throw httpError(502, "Bing RSS returned no usable web results.");
+  /* The RSS feed ignores `first`, so it only ever carries one page. */
+  return { results: rows, more: false };
+}
+
+/* Marginalia is an independent index of small, non-commercial sites. It is a
+   best-effort lens: it answers some queries with results and others with a
+   help page, so an empty answer is normal and never blocks the other lenses. */
+async function marginaliaLens(query, page = 1) {
+  const target = "https://search.marginalia.nu/search?query=" + encodeURIComponent(query)
+    + (page > 1 ? "&page=" + page : "");
+  const res = await get(target, {
+    headers: { "User-Agent": BROWSER_UA, Accept: "text/html,application/xhtml+xml" },
+    timeout: 8000,
+  });
+  if (!res.ok) throw httpError(502, "Marginalia answered " + res.status + ".");
+  const html = (await res.text()).slice(0, 1200000);
+  const rows = [];
+  const seen = new Set();
+  const blocks = /<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>\s*<\/h2>([\s\S]{0,2000}?)(?=<h2[^>]*>\s*<a|<\/main>|$)/gi;
+  let match;
+  while ((match = blocks.exec(html)) && rows.length < 20) {
+    const url = match[1].replace(/&amp;/g, "&");
+    if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
+    seen.add(url);
+    const title = strip(match[2]);
+    if (!title) continue;
+    const para = match[3].match(/<p[^>]*>([\s\S]*?)<\/p>/i);
+    rows.push({
+      title,
+      url,
+      snippet: clip(para ? strip(para[1]) : "", 300),
+      source: "Marginalia",
+    });
+  }
+  if (!rows.length) throw httpError(502, "Marginalia returned no usable web results.");
+  return { results: rows, more: false };
+}
+
+/* Wikipedia as a web source. Its own search ranks the article that matches the
+   query, so "running up a hill" resolves to "Running Up That Hill" instead of
+   a page that only shares the word "running". */
+async function wikipediaWeb(query, page = 1) {
+  const data = await wikipedia(query, 5, page);
+  return {
+    results: data.results.map((row) => ({ ...row, source: "Wikipedia" })),
+    more: false,
+  };
 }
 
 /* News arrives as RSS. Google News covers a query and Bing is the fallback;
@@ -439,38 +503,60 @@ async function mdnLens(query) {
   })).filter((row) => /^https:\/\/developer\.mozilla\.org\//.test(row.url));
 }
 
-/* Brave answers datacenter addresses with a captcha now and then, so the web
-   lens falls back to Dogpile and then to Bing before it gives up. */
+/* The web lens merges several independent scrapes before ranking. Bing's HTML
+   and RSS feeds, Wikipedia's own search and Marginalia answer in parallel; if
+   that page is thin it also asks Brave (through Jina) and Dogpile, and a coding
+   query always adds MDN docs. The merged list is ranked with rankWebResults,
+   which drops rows that match no query word and lifts reference sites. */
 async function webLens(query, page) {
-  const failures = [];
   const asked = providerQuery(query);
-  for (const lens of [braveLens, dogpileLens, bingLens]) {
-    try {
-      let data = await lens(asked, page);
-      if (lens === bingLens && page === 1 && isThin(data.results, query)) {
-        const focus = focusQuery(query);
-        if (focus && focus !== asked) {
-          try {
-            const second = await lens(focus, page);
-            if (second.results.length && (!isThin(second.results, query) || second.results.length > data.results.length)) {
-              data = second;
-            }
-          } catch (_) { /* keep the first answer */ }
-        }
-        if (MDN_QUERY.test(query)) {
-          try {
-            const docs = await mdnLens(query);
-            if (docs.length) data = { ...data, results: docs.concat(data.results) };
-          } catch (_) { /* the Bing answer is still there */ }
-        }
+  const failures = [];
+  const rows = [];
+  let more = false;
+
+  const settle = (results) => {
+    for (const result of results) {
+      if (result.status === "fulfilled" && result.value && Array.isArray(result.value.results)) {
+        rows.push(...result.value.results);
+        if (result.value.more) more = true;
+      } else if (result.status === "rejected") {
+        failures.push(String((result.reason && result.reason.message) || "did not answer")
+          .replace(/\s*Try again in a moment\.?$/i, ""));
       }
-      const results = rankResults(data.results, query, { keepMicrosoft: 2 });
-      return { ...data, results, more: Boolean(data.more && results.length >= 10) };
-    } catch (err) {
-      failures.push(String((err && err.message) || "did not answer").replace(/\s*Try again in a moment\.?$/i, ""));
+    }
+  };
+
+  /* A reference article only helps a multi-word topic query. For "near me",
+     shopping and weather queries the business or forecast pages are the answer,
+     and for a single word Bing already finds the article. */
+  const profile = inspectQuery(query);
+  const wantsWikipedia = profile.meaningful.length >= 2
+    && !profile.intents.has("local")
+    && !profile.intents.has("shopping")
+    && !profile.intents.has("weather");
+
+  const tasks = [bingLens(asked, page), bingRssLens(asked, page), marginaliaLens(asked, page)];
+  if (wantsWikipedia) tasks.push(wikipediaWeb(asked, page));
+  if (MDN_QUERY.test(query)) tasks.push(mdnLens(query).then((results) => ({ results })));
+  settle(await Promise.allSettled(tasks));
+
+  if (rows.length < 5) {
+    settle(await Promise.allSettled([braveLens(asked, page), dogpileLens(asked, page)]));
+  }
+
+  if (isThin(rows, query)) {
+    const focus = focusQuery(query);
+    if (focus && focus !== asked) {
+      settle(await Promise.allSettled([bingLens(focus, page), bingRssLens(focus, page)]));
     }
   }
-  throw httpError(502, failures[0] + " The backup lenses did not answer either.");
+
+  if (!rows.length) {
+    throw httpError(502, (failures[0] || "The search engines did not answer") + " The backup lenses did not answer either.");
+  }
+
+  const results = rankWebResults(rows, query);
+  return { results, more: Boolean(more && results.length >= 10) };
 }
 
 async function imageLens(query, page) {
@@ -588,7 +674,7 @@ async function search(req, env, ctx, url) {
 
   const cacheable = tab !== "ask";
   const cacheKey = cacheable
-    ? new Request("https://yoph-search-cache.internal/v10/" + tab + "/" + page + "/" + encodeURIComponent(query.toLowerCase()), { method: "GET" })
+    ? new Request("https://yoph-search-cache.internal/v15/" + tab + "/" + page + "/" + encodeURIComponent(query.toLowerCase()), { method: "GET" })
     : null;
   if (cacheKey) {
     const hit = await caches.default.match(cacheKey);

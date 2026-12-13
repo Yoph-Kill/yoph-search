@@ -10,6 +10,7 @@ import {
   hostOf,
   providerQuery,
   rankResults,
+  rankWebResults,
 } from "../ranking.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -177,4 +178,175 @@ test("ranking stays fast on a full result page", () => {
   }
   const elapsed = performance.now() - started;
   assert.ok(elapsed < 1200, "ranking took " + Math.round(elapsed) + "ms for 2000 pages");
+});
+
+test("backend web ranking resolves a phrase to the matching Wikipedia article", () => {
+  const rows = [
+    {
+      title: "Copilot in Outlook: New agentic experiences for email and calendar",
+      url: "https://www.microsoft.com/en-us/microsoft-365/blog/copilot-outlook",
+      snippet: "Copilot is coming to Outlook to help you manage email and calendar.",
+    },
+    {
+      title: "Running - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Running",
+      snippet: "Running is a method of terrestrial locomotion allowing humans to move quickly on foot.",
+    },
+    {
+      title: "Running Up That Hill - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Running_Up_That_Hill",
+      snippet: "Running Up That Hill is a song by the English singer-songwriter Kate Bush.",
+    },
+    {
+      title: "Runner's World",
+      url: "https://www.runnersworld.com/",
+      snippet: "Training plans, gear reviews and race results.",
+    },
+  ];
+  const out = rankWebResults(rows, "running up a hill");
+  assert.equal(hostOf(out[0].url), "en.wikipedia.org");
+  assert.match(out[0].title, /Running Up That Hill/i);
+  assert.ok(!out.some((row) => /microsoft\.com/.test(hostOf(row.url))));
+  assert.ok(!out.some((row) => /Copilot in Outlook/i.test(row.title)));
+  assert.ok(!out.some((row) => /runnersworld/.test(hostOf(row.url))));
+});
+
+test("backend web ranking drops a lone row that matches no query word", () => {
+  const rows = [{
+    title: "Copilot in Outlook: New agentic experiences",
+    url: "https://www.microsoft.com/en-us/microsoft-365/blog/copilot-outlook",
+    snippet: "Email and calendar help from Copilot.",
+  }];
+  assert.equal(rankWebResults(rows, "running up a hill").length, 0);
+});
+
+test("backend web ranking keeps Microsoft when the query is about Microsoft", () => {
+  const rows = [
+    {
+      title: "Microsoft 365 Copilot",
+      url: "https://www.microsoft.com/en-us/microsoft-365/copilot",
+      snippet: "Copilot for Microsoft 365 works across Word, Excel and Outlook.",
+    },
+    {
+      title: "Copilot - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Copilot",
+      snippet: "A copilot is a second pilot who assists the pilot in command.",
+    },
+  ];
+  const out = rankWebResults(rows, "microsoft copilot");
+  assert.ok(out.some((row) => /microsoft\.com$/.test(hostOf(row.url))));
+});
+
+test("backend web ranking rewards the exact query phrase", () => {
+  const rows = [
+    {
+      title: "Hill running techniques",
+      url: "https://example.org/hill-running",
+      snippet: "Tips for running hill sessions.",
+    },
+    {
+      title: "Running up a hill: a beginner's guide",
+      url: "https://example.com/running-up-a-hill",
+      snippet: "How to start running up a hill without burning out.",
+    },
+  ];
+  const out = rankWebResults(rows, "running up a hill");
+  assert.equal(out[0].url, "https://example.com/running-up-a-hill");
+});
+
+test("backend web ranking drops rows that only match a generic query word", () => {
+  const rows = [
+    {
+      title: "THE BEST 10 ITALIAN RESTAURANTS IN MOBILE, AL",
+      url: "https://www.yelp.com/search?find_desc=Italian",
+      snippet: "Search the best Italian restaurants in Mobile.",
+    },
+    {
+      title: "Yoph Search",
+      url: "https://yoph-kill.github.io/yoph-search/",
+      snippet: "Search the web.",
+    },
+  ];
+  const out = rankWebResults(rows, "yoph search");
+  assert.ok(out.length > 0);
+  assert.ok(out.every((row) => /yoph/.test((row.title + " " + row.url).toLowerCase())));
+});
+
+test("backend web ranking does not let a side article beat the main answer for a single word", () => {
+  const rows = [
+    {
+      title: "AI agent - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/AI_agent",
+      snippet: "An AI agent is a software agent that performs tasks using artificial intelligence.",
+    },
+    {
+      title: "AI safety - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/AI_safety",
+      snippet: "AI safety is a field of research about the safety of artificial intelligence systems.",
+    },
+    {
+      title: "What is AI? | SNHU",
+      url: "https://www.snhu.edu/about-us/newsroom/stem/what-is-ai",
+      snippet: "Artificial intelligence (AI) is the ability of machines to perform tasks that normally require human intelligence.",
+    },
+    {
+      title: "Artificial intelligence (AI) | Definition, Examples, Types | Britannica",
+      url: "https://www.britannica.com/technology/artificial-intelligence",
+      snippet: "Artificial intelligence (AI), the ability of a computer or robot to perform tasks commonly associated with intelligent beings.",
+    },
+  ];
+  const out = rankWebResults(rows, "what is ai");
+  assert.ok(!/AI agent/.test(out[0].title), "a side article should not lead: " + out[0].title);
+});
+
+test("backend web ranking keeps a relevant reference row that matches one subject word", () => {
+  const rows = [
+    {
+      title: "Burr mill",
+      url: "https://en.wikipedia.org/wiki/Burr_mill",
+      snippet: "A burr mill, or burr grinder, is a mill used to grind food products.",
+    },
+    {
+      title: "Coffee preparation",
+      url: "https://en.wikipedia.org/wiki/Coffee_preparation",
+      snippet: "Coffee preparation is the process of making liquid coffee using roasted coffee beans.",
+    },
+    {
+      title: "Best Buy | Official Online Store",
+      url: "https://www.bestbuy.com/",
+      snippet: "Shop Best Buy for electronics, computers and appliances.",
+    },
+    {
+      title: "BEST Definition & Meaning - Merriam-Webster",
+      url: "https://www.merriam-webster.com/dictionary/best",
+      snippet: "Dec 5, 2026 · In the best of all possible worlds.",
+    },
+  ];
+  const out = rankWebResults(rows, "best coffee grinder 2026");
+  assert.ok(out.some((row) => /Burr mill/.test(row.title)));
+  assert.ok(out.some((row) => /Coffee preparation/.test(row.title)));
+  assert.ok(!out.some((row) => /bestbuy|merriam-webster/.test(hostOf(row.url))));
+});
+
+test("backend web ranking keeps the subject word of a define query", () => {
+  const rows = [
+    {
+      title: "DEFINE Definition & Meaning - Merriam-Webster",
+      url: "https://www.merriam-webster.com/dictionary/define",
+      snippet: "Define definition: to state or set forth the meaning of.",
+    },
+    {
+      title: "Serendipity - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Serendipity",
+      snippet: "Serendipity is an unplanned fortunate discovery.",
+    },
+    {
+      title: "SERENDIPITY Definition & Meaning - Merriam-Webster",
+      url: "https://www.merriam-webster.com/dictionary/serendipity",
+      snippet: "The meaning of SERENDIPITY is the faculty of finding valuable things not sought for.",
+    },
+  ];
+  const out = rankWebResults(rows, "define serendipity");
+  assert.ok(!/^DEFINE Definition/.test(out[0].title), "the word 'define' should not lead: " + out[0].title);
+  assert.ok(out.some((row) => /Serendipity/.test(row.title)));
 });

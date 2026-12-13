@@ -126,6 +126,18 @@ const INTENT_AUTHORITY = {
   ],
 };
 
+const REFERENCE_HOST = /(^|\.)(?:wikipedia\.org|britannica\.com|merriam-webster\.com|cambridge\.org|dictionary\.com|vocabulary\.com|nasa\.gov|noaa\.gov|who\.int|cdc\.gov|nih\.gov|nhs\.uk|mayoclinic\.org|clevelandclinic\.org|nationalgeographic\.com|history\.com|smithsonianmag\.com|loc\.gov|archives\.gov|si\.edu)$/i;
+
+/* Words that describe the shape of a query rather than its subject. A row that
+   only matches these ("search", "best", "near") is not about the query. */
+const GENERIC_TERMS = new Set((
+  "search online best top free cheap near nearby review reviews guide " +
+  "download news weather price prices cost buy shop deal deals login sign " +
+  "signin signup official site website info define definition meaning means " +
+  "synonym synonyms antonym antonyms translate translation translated " +
+  "reviewed tested compare comparison versus vs"
+).split(" "));
+
 const SPAM_HOST = /(^|\.)(?:pinterest\.[a-z.]+|quora\.com|answers\.com|ehow\.com|slideshare\.net|scribd\.com|coursehero\.com|chegg\.com|brainly\.[a-z.]+|studocu\.com|bartleby\.com|numerade\.com|justanswer\.com|fixya\.com)$/i;
 const SOCIAL_HOST = /(^|\.)(?:facebook\.com|instagram\.com|tiktok\.com|x\.com|twitter\.com|threads\.net|linkedin\.com|reddit\.com|youtube\.com)$/i;
 const AGGREGATOR_HOST = /(^|\.)(?:msn\.com|news\.google\.com|news\.yahoo\.com|bing\.com|flipboard\.com|smartnews\.com|feedspot\.com|newsnow\.co\.uk)$/i;
@@ -270,6 +282,13 @@ function analyzeQuery(query) {
   return { q, lower, terms, meaningful, intents, brand, words };
 }
 
+/* Small read-only view of the query analysis for callers outside this module
+   (the Worker uses it to decide whether a query wants a reference article). */
+export function inspectQuery(query) {
+  const analysis = analyzeQuery(query);
+  return { meaningful: analysis.meaningful, intents: analysis.intents, brand: analysis.brand };
+}
+
 function authorityFor(host, site, intent, brand) {
   let score = 0;
   if (brand && (site === brand || host === brand || host.endsWith("." + brand))) score += 20;
@@ -301,7 +320,7 @@ function coverageOf(row, meaningful) {
   return { matched, inTitle, total: meaningful.length, hay, title };
 }
 
-function scoreRow(row, index, analysis) {
+function scoreRow(row, index, analysis, options = {}) {
   const { meaningful, lower, intents, brand } = analysis;
   const title = normalizeText(row.title);
   const snippet = normalizeText(row.snippet);
@@ -330,7 +349,9 @@ function scoreRow(row, index, analysis) {
       if (total >= 2) drop = true;
     } else if (coverage < 0.5) {
       score -= 8;
-      if (cov.matched <= 1 && total >= 3) drop = true;
+      /* The Worker keeps a row that matches one subject word (the caller's
+         distinctive-word check is stricter); the page keeps the old rule. */
+      if (!options.lenientCoverage && cov.matched <= 1 && total >= 3) drop = true;
     }
     if (cov.inTitle === total) score += 2;
   }
@@ -414,21 +435,11 @@ function chooseWithDiversity(scored, limit) {
   return picked;
 }
 
-/* Order a result list for a query.
- *
- * The provider order is a prior, not the answer: each row also earns points
- * for covering the query words, for a matching title, for an authoritative
- * host and for the site the query names. Rows that share a site are capped so
- * one domain cannot fill the page. Microsoft pages keep the old demotion.
- */
-export function rankResults(rows, query, options = {}) {
-  const list = Array.isArray(rows) ? rows : [];
-  const analysis = analyzeQuery(query);
-  const aboutMicrosoft = MS_QUERY.test(String(query || ""));
+/* Remove duplicate URLs and near-identical titles before ranking. */
+function dedupeRows(list) {
   const seen = new Set();
   const seenTitles = new Set();
   const cleaned = [];
-
   for (const row of list) {
     if (!row || typeof row !== "object") continue;
     const url = cleanUrl(row.url || row.href || "");
@@ -440,6 +451,21 @@ export function rankResults(rows, query, options = {}) {
     seenTitles.add(titleKey);
     cleaned.push({ ...row, url, href });
   }
+  return cleaned;
+}
+
+/* Order a result list for a query.
+ *
+ * The provider order is a prior, not the answer: each row also earns points
+ * for covering the query words, for a matching title, for an authoritative
+ * host and for the site the query names. Rows that share a site are capped so
+ * one domain cannot fill the page. Microsoft pages keep the old demotion.
+ */
+export function rankResults(rows, query, options = {}) {
+  const list = Array.isArray(rows) ? rows : [];
+  const analysis = analyzeQuery(query);
+  const aboutMicrosoft = MS_QUERY.test(String(query || ""));
+  const cleaned = dedupeRows(list);
 
   if (!cleaned.length) return [];
 
@@ -464,6 +490,66 @@ export function rankResults(rows, query, options = {}) {
     else ranked = options.allowMicrosoftFallback === false ? [] : ranked;
   }
 
+  return chooseWithDiversity(ranked.map((row) => ({ row })), 24);
+}
+
+/* Backend-only web ranking for the Worker.
+ *
+ * It reuses the same cleaning and scoring as rankResults, then adds what the
+ * merged multi-engine feed needs: a stronger reference/Wikipedia lift, an
+ * exact-phrase reward, a guarantee that a row matching no query word is
+ * dropped even when it is the only row, and a Microsoft drop for queries that
+ * are not about Microsoft. The static page keeps calling rankResults.
+ */
+export function rankWebResults(rows, query) {
+  const list = Array.isArray(rows) ? rows : [];
+  const analysis = analyzeQuery(query);
+  const aboutMicrosoft = MS_QUERY.test(String(query || ""));
+  const cleaned = dedupeRows(list);
+  if (!cleaned.length) return [];
+
+  const phrase = analysis.lower;
+  const distinctive = analysis.meaningful.filter((term) =>
+    term.length >= 3 && !GENERIC_TERMS.has(term) && !/^(?:19|20)\d{2}$/.test(term));
+  const scored = cleaned
+    .map((row, index) => {
+      const entry = scoreRow(row, index, analysis, { lenientCoverage: true });
+      if (entry.drop) return entry;
+      const cov = coverageOf(row, analysis.meaningful);
+      if (analysis.meaningful.length && cov.matched === 0) {
+        return { row, score: -100, drop: true };
+      }
+      /* A row that only matches the generic part of the query ("search",
+         "best", "near") is not about the query. Require one subject word. */
+      if (distinctive.length && !distinctive.some((term) => hasTerm(cov.hay, term))) {
+        return { row, score: -100, drop: true };
+      }
+      const host = hostOf(row.url);
+      if (cov.matched) {
+        /* A topic query with two or more subject words benefits from the
+           article Wikipedia picked. For a single word Bing's own article is
+           already a good match, so it gets no extra lift. */
+        if (/(^|\.)wikipedia\.org$/i.test(host)) entry.score += analysis.meaningful.length >= 2 ? 12 : 0;
+        else if (REFERENCE_HOST.test(host)) entry.score += 6;
+      }
+      if (phrase.length > 3) {
+        if (cov.title.includes(phrase)) entry.score += 9;
+        else if (cov.hay.includes(phrase)) entry.score += 5;
+      }
+      if (analysis.meaningful.length >= 2 && cov.matched === analysis.meaningful.length) entry.score += 2;
+      if (analysis.meaningful.length >= 2 && cov.inTitle === analysis.meaningful.length) entry.score += 3;
+      return entry;
+    })
+    .filter((entry) => !entry.drop)
+    .sort((a, b) => b.score - a.score);
+
+  if (!scored.length) return [];
+
+  let ranked = scored.map((entry) => entry.row);
+  if (!aboutMicrosoft) {
+    const keep = ranked.filter((row) => !MS_HOST.test(hostOf(row.url)));
+    if (keep.length) ranked = keep;
+  }
   return chooseWithDiversity(ranked.map((row) => ({ row })), 24);
 }
 
