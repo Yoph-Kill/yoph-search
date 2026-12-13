@@ -505,11 +505,11 @@
   });
 
   /* widgets ---------------------------------------------------------------- */
-  /* A few searches have an answer that fits above the results: the weather
-     for a place, or a translation. The keywords are the whole switch; a
-     search that does not match costs nothing. */
-  const WEATHER_WORDS = /\b(weather|forecast|temperature|temp|rain|raining|snow|snowing|sunny|wind|windy|humidity|climate)\b/i;
-  const TRANSLATE_WORDS = /\b(translate|translation|how do you say|what is .+ in (?:spanish|french|german|italian|portuguese|dutch|japanese|korean|chinese|russian|arabic|hindi|turkish|polish|swedish|greek|hebrew|thai|vietnamese))\b/i;
+  /* One detector decides whether a search has a direct answer. Explicit
+     translate wins, then arithmetic, units, money, weather, time, a
+     dictionary, news, crypto and finally a Wikipedia summary. A miss costs
+     nothing, so a normal search still goes to the web. */
+  const WEATHER_WORDS = /\b(weather|forecast|temperature|temp|rain|raining|snow|snowing|sunny|wind|windy|humidity)\b/i;
   const WEATHER_CODE = {
     0: ["Clear sky", "\u2600\ufe0f"], 1: ["Mostly clear", "\ud83c\udf24\ufe0f"], 2: ["Partly cloudy", "\u26c5"],
     3: ["Overcast", "\u2601\ufe0f"], 45: ["Fog", "\ud83c\udf2b\ufe0f"], 48: ["Rime fog", "\ud83c\udf2b\ufe0f"],
@@ -527,9 +527,441 @@
     filipino: "tl", swahili: "sw", romanian: "ro", swedish: "sv", danish: "da", finnish: "fi",
     czech: "cs", greek: "el", hungarian: "hu",
   };
+  const LANGUAGE_NAMES = Object.keys(LANGUAGES).sort((a, b) => b.length - a.length).join("|");
 
+  const CURRENCY_ALIASES = {
+    usd: "USD", dollar: "USD", dollars: "USD", buck: "USD", bucks: "USD", "$": "USD",
+    eur: "EUR", euro: "EUR", euros: "EUR", "€": "EUR",
+    gbp: "GBP", pound: "GBP", pounds: "GBP", sterling: "GBP", "£": "GBP",
+    jpy: "JPY", yen: "JPY", "¥": "JPY",
+    cad: "CAD", aud: "AUD", chf: "CHF", cny: "CNY", yuan: "CNY", rmb: "CNY",
+    inr: "INR", rupee: "INR", rupees: "INR", brl: "BRL", real: "BRL", reais: "BRL",
+    mxn: "MXN", peso: "MXN", pesos: "MXN", krw: "KRW", won: "KRW",
+    sek: "SEK", nok: "NOK", dkk: "DKK", pln: "PLN", try: "TRY", zar: "ZAR",
+    hkd: "HKD", sgd: "SGD", nzd: "NZD", rub: "RUB", ils: "ILS", thb: "THB",
+    aed: "AED", sar: "SAR", php: "PHP", idr: "IDR", myr: "MYR", czk: "CZK",
+  };
+  const CURRENCY_SYMBOLS = {
+    USD: "$", EUR: "€", GBP: "£", JPY: "¥", CNY: "¥", INR: "₹", KRW: "₩",
+    BRL: "R$", MXN: "MX$", CAD: "C$", AUD: "A$", NZD: "NZ$", CHF: "CHF ",
+    SEK: "kr ", NOK: "kr ", DKK: "kr ", PLN: "zł ", TRY: "₺", ZAR: "R ",
+    HKD: "HK$", SGD: "S$", RUB: "₽", ILS: "₪", THB: "฿", AED: "AED ",
+    SAR: "SAR ", PHP: "₱", IDR: "Rp ", MYR: "RM ", CZK: "Kč ",
+  };
+  const FIAT = new Set(Object.keys(CURRENCY_SYMBOLS));
+
+  const UNIT_DATA = {
+    mm: ["length", 0.001], cm: ["length", 0.01], m: ["length", 1], km: ["length", 1000],
+    in: ["length", 0.0254], ft: ["length", 0.3048], yd: ["length", 0.9144],
+    mi: ["length", 1609.344], nmi: ["length", 1852],
+    mg: ["mass", 0.000001], g: ["mass", 0.001], kg: ["mass", 1], t: ["mass", 1000],
+    oz: ["mass", 0.028349523125], lb: ["mass", 0.45359237], st: ["mass", 6.35029318],
+    ton: ["mass", 907.18474],
+    ml: ["volume", 0.001], l: ["volume", 1], tsp: ["volume", 0.00492892159],
+    tbsp: ["volume", 0.0147867648], floz: ["volume", 0.0295735296],
+    cup: ["volume", 0.2365882365], pt: ["volume", 0.473176473],
+    qt: ["volume", 0.946352946], gal: ["volume", 3.785411784],
+    mps: ["speed", 1], kph: ["speed", 0.277777778], mph: ["speed", 0.44704],
+    knot: ["speed", 0.514444444], fps: ["speed", 0.3048],
+    b: ["data", 1], kb: ["data", 1024], mb: ["data", 1048576],
+    gb: ["data", 1073741824], tb: ["data", 1099511627776],
+    sec: ["time", 1], min: ["time", 60], hour: ["time", 3600],
+    day: ["time", 86400], week: ["time", 604800],
+    sqm: ["area", 1], sqft: ["area", 0.09290304], sqyd: ["area", 0.83612736],
+    acre: ["area", 4046.8564224], ha: ["area", 10000],
+    c: ["temp", 1], f: ["temp", 1], k: ["temp", 1],
+  };
+  const UNIT_ALIASES = {
+    millimetre: "mm", millimetres: "mm", millimeter: "mm", millimeters: "mm",
+    centimetre: "cm", centimetres: "cm", centimeter: "cm", centimeters: "cm",
+    metre: "m", metres: "m", meter: "m", meters: "m",
+    kilometre: "km", kilometres: "km", kilometer: "km", kilometers: "km", kms: "km",
+    inch: "in", inches: "in", foot: "ft", feet: "ft", yard: "yd", yards: "yd",
+    mile: "mi", miles: "mi", nauticalmile: "nmi", nauticalmiles: "nmi",
+    milligram: "mg", milligrams: "mg", gram: "g", grams: "g",
+    kilogram: "kg", kilograms: "kg", kilo: "kg", kilos: "kg",
+    tonne: "t", tonnes: "t", ton: "ton", tons: "ton",
+    ounce: "oz", ounces: "oz", pound: "lb", pounds: "lb", lbs: "lb", poundmass: "lb", stone: "st", stones: "st",
+    millilitre: "ml", millilitres: "ml", milliliter: "ml", milliliters: "ml",
+    litre: "l", litres: "l", liter: "l", liters: "l",
+    teaspoon: "tsp", teaspoons: "tsp", tablespoon: "tbsp", tablespoons: "tbsp",
+    fluidounce: "floz", fluidounces: "floz", cup: "cup", cups: "cup",
+    pint: "pt", pints: "pt", quart: "qt", quarts: "qt", gallon: "gal", gallons: "gal",
+    "km/h": "kph", kph: "kph", kmh: "kph", kilometersperhour: "kph", kilometresperhour: "kph",
+    mph: "mph", "mi/h": "mph", milesperhour: "mph",
+    "m/s": "mps", mps: "mps", metrespersecond: "mps", meterspersecond: "mps",
+    knot: "knot", knots: "knot", "ft/s": "fps", fps: "fps",
+    byte: "b", bytes: "b", kilobyte: "kb", kilobytes: "kb", megabyte: "mb", megabytes: "mb",
+    gigabyte: "gb", gigabytes: "gb", terabyte: "tb", terabytes: "tb",
+    second: "sec", seconds: "sec", minute: "min", minutes: "min", hour: "hour", hours: "hour",
+    day: "day", days: "day", week: "week", weeks: "week",
+    squaremetre: "sqm", squaremetres: "sqm", squaremeter: "sqm", squaremeters: "sqm",
+    squarefoot: "sqft", squarefeet: "sqft", squareyard: "sqyd", squareyards: "sqyd",
+    hectare: "ha", hectares: "ha", acre: "acre", acres: "acre",
+    celsius: "c", centigrade: "c", fahrenheit: "f", kelvin: "k",
+  };
+  const UNIT_LABELS = {
+    mm: "mm", cm: "cm", m: "m", km: "km", in: "in", ft: "ft", yd: "yd", mi: "mi", nmi: "nmi",
+    mg: "mg", g: "g", kg: "kg", t: "t", oz: "oz", lb: "lb", st: "st", ton: "ton",
+    ml: "ml", l: "l", tsp: "tsp", tbsp: "tbsp", floz: "fl oz", cup: "cup",
+    pt: "pt", qt: "qt", gal: "gal", mps: "m/s", kph: "km/h", mph: "mph", knot: "kn", fps: "ft/s",
+    b: "B", kb: "KB", mb: "MB", gb: "GB", tb: "TB", sec: "sec", min: "min",
+    hour: "hr", day: "day", week: "week", sqm: "m²", sqft: "ft²", sqyd: "yd²",
+    acre: "ac", ha: "ha", c: "°C", f: "°F", k: "K",
+  };
+
+  const CRYPTO = {
+    bitcoin: "bitcoin", btc: "bitcoin", ethereum: "ethereum", eth: "ethereum",
+    solana: "solana", sol: "solana", dogecoin: "dogecoin", doge: "dogecoin",
+    cardano: "cardano", ada: "cardano", ripple: "ripple", xrp: "ripple",
+    litecoin: "litecoin", ltc: "litecoin", polkadot: "polkadot", dot: "polkadot",
+    chainlink: "chainlink", link: "chainlink", avalanche: "avalanche-2", avax: "avalanche-2",
+    tron: "tron", trx: "tron", shiba: "shiba-inu", shib: "shiba-inu",
+    polygon: "matic-network", matic: "matic-network", stellar: "stellar", xlm: "stellar",
+    cosmos: "cosmos", atom: "cosmos", near: "near", aptos: "aptos", apt: "aptos",
+    arbitrum: "arbitrum", arb: "arbitrum", optimism: "optimism", op: "optimism",
+    sui: "sui", toncoin: "the-open-network", ton: "the-open-network",
+    uniswap: "uniswap", uni: "uniswap", pepe: "pepe",
+  };
+  const CRYPTO_NAMES = {
+    bitcoin: "Bitcoin", ethereum: "Ethereum", solana: "Solana", dogecoin: "Dogecoin",
+    cardano: "Cardano", ripple: "XRP", litecoin: "Litecoin", polkadot: "Polkadot",
+    chainlink: "Chainlink", "avalanche-2": "Avalanche", tron: "TRON",
+    "shiba-inu": "Shiba Inu", "matic-network": "Polygon", stellar: "Stellar",
+    cosmos: "Cosmos", near: "NEAR", aptos: "Aptos", arbitrum: "Arbitrum",
+    optimism: "Optimism", sui: "Sui", "the-open-network": "Toncoin",
+    uniswap: "Uniswap", pepe: "Pepe",
+  };
+
+  const MATH_FUNCTIONS = {
+    sqrt: Math.sqrt, abs: Math.abs, round: Math.round, floor: Math.floor, ceil: Math.ceil,
+    sin: Math.sin, cos: Math.cos, tan: Math.tan, log: Math.log10, ln: Math.log, exp: Math.exp,
+  };
+  const MATH_CONSTANTS = { pi: Math.PI, e: Math.E };
+
+  function formatNumber(value) {
+    if (!Number.isFinite(value)) return "Not a number";
+    if (value !== 0 && (Math.abs(value) >= 1e15 || Math.abs(value) < 1e-7)) {
+      return value.toExponential(8).replace(/\.?0+e/, "e");
+    }
+    const rounded = Math.round(value * 1e10) / 1e10;
+    return String(rounded);
+  }
+
+  function timeAgo(value) {
+    const then = Date.parse(value);
+    if (!then) return "";
+    const secs = Math.max(0, Math.round((Date.now() - then) / 1000));
+    if (secs < 60) return "just now";
+    const mins = Math.round(secs / 60);
+    if (mins < 60) return mins + "m ago";
+    const hours = Math.round(mins / 60);
+    if (hours < 24) return hours + "h ago";
+    const days = Math.round(hours / 24);
+    if (days < 7) return days + "d ago";
+    return new Date(then).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  }
+
+  function widgetCard(inner) {
+    return '<div class="widget">' + inner + "</div>";
+  }
+
+  function copyButton(value, label) {
+    return '<button class="widget-copy" type="button" data-copy="' + esc(value) + '">'
+      + esc(label || "Copy") + "</button>";
+  }
+
+  function formatMoney(value, code) {
+    const symbol = CURRENCY_SYMBOLS[code] || code + " ";
+    const digits = Math.abs(value) >= 100 ? 2 : 4;
+    return symbol + Number(value).toLocaleString(undefined, {
+      minimumFractionDigits: Math.min(2, digits), maximumFractionDigits: digits,
+    });
+  }
+
+  /* translation ------------------------------------------------------------ */
+  function translateRequest(query) {
+    const text = String(query || "").trim().replace(/[?!.]+$/, "").trim();
+    if (!text) return null;
+    let source = "";
+    let targetName = "";
+    let match = text.match(/\btranslate\s+(?:this\s+)?(?:to|into)\s+([a-z]+)\s*[:\-]?\s*(.+)$/i);
+    if (match) { targetName = match[1]; source = match[2]; }
+    if (!match) {
+      match = text.match(/\btranslate\s+(.+?)\s+(?:to|into)\s+([a-z]+)\b/i);
+      if (match) { source = match[1]; targetName = match[2]; }
+    }
+    if (!match) {
+      match = text.match(/\bhow (?:do|would) you say\s+(.+?)\s+in\s+([a-z]+)\b/i);
+      if (match) { source = match[1]; targetName = match[2]; }
+    }
+    if (!match) {
+      match = text.match(/\bhow to say\s+(.+?)\s+in\s+([a-z]+)\b/i);
+      if (match) { source = match[1]; targetName = match[2]; }
+    }
+    if (!match) {
+      match = text.match(/\bwhat is\s+(.+?)\s+in\s+([a-z]+)\b/i);
+      if (match) { source = match[1]; targetName = match[2]; }
+    }
+    if (!match) {
+      match = text.match(new RegExp("^(.+?)\\s+(?:in|to|into)\\s+(" + LANGUAGE_NAMES + ")$", "i"));
+      if (match) { source = match[1]; targetName = match[2]; }
+    }
+    source = String(source || "").replace(/^["'\u201c]|["'\u201d]$/g, "").trim();
+    const target = LANGUAGES[String(targetName || "").toLowerCase()];
+    if (!source || !target) return null;
+    return { text: source, target, label: targetName.replace(/^./, (c) => c.toUpperCase()) };
+  }
+
+  async function translateWidget(request) {
+    const params = new URLSearchParams({ q: request.text, langpair: "Autodetect|" + request.target });
+    const res = await fetch(TRANSLATE_API + "?" + params.toString());
+    if (!res.ok) throw new Error("The translation service did not answer.");
+    const data = await res.json().catch(() => null);
+    const translated = data && data.responseData && data.responseData.translatedText;
+    if (!translated) throw new Error("No translation came back.");
+    return widgetCard(
+      '<div class="widget-head"><span class="widget-kicker">Translate to ' + esc(request.label) + '</span>'
+      + copyButton(translated) + "</div>"
+      + '<div class="translate-source">' + esc(request.text) + "</div>"
+      + '<div class="translate-result">' + esc(translated) + "</div>"
+    );
+  }
+
+  /* calculator ------------------------------------------------------------- */
+  function mathTokens(source) {
+    const tokens = [];
+    const text = String(source || "").replace(/\s+/g, "");
+    let at = 0;
+    while (at < text.length) {
+      const rest = text.slice(at);
+      const number = rest.match(/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?/i);
+      if (number) { tokens.push({ type: "number", value: Number(number[0]) }); at += number[0].length; continue; }
+      const name = rest.match(/^[a-z]+/i);
+      if (name) { tokens.push({ type: "ident", value: name[0].toLowerCase() }); at += name[0].length; continue; }
+      const ch = text[at];
+      if ("+-*/^%(),".includes(ch)) { tokens.push({ type: ch }); at += 1; continue; }
+      return null;
+    }
+    return tokens;
+  }
+
+  function evaluateMath(source) {
+    const tokens = mathTokens(source);
+    if (!tokens || !tokens.length) return null;
+    let at = 0;
+    const peek = () => tokens[at];
+    const eat = (type) => { if (peek() && peek().type === type) { at += 1; return true; } return false; };
+    function expression() {
+      let value = term();
+      while (peek() && (peek().type === "+" || peek().type === "-")) {
+        const op = tokens[at++].type;
+        const right = term();
+        value = op === "+" ? value + right : value - right;
+      }
+      return value;
+    }
+    function term() {
+      let value = power();
+      while (peek() && (peek().type === "*" || peek().type === "/" || peek().type === "%")) {
+        const op = tokens[at++].type;
+        const right = power();
+        if (op === "*") value *= right;
+        else if (op === "/") value /= right;
+        else value %= right;
+      }
+      return value;
+    }
+    function power() {
+      const value = unary();
+      if (eat("^")) return Math.pow(value, power());
+      return value;
+    }
+    function unary() {
+      if (eat("+")) return unary();
+      if (eat("-")) return -unary();
+      return primary();
+    }
+    function primary() {
+      const token = peek();
+      if (!token) throw new Error("missing");
+      if (token.type === "number") { at += 1; return token.value; }
+      if (token.type === "ident") {
+        at += 1;
+        const name = token.value;
+        if (Object.prototype.hasOwnProperty.call(MATH_CONSTANTS, name)) return MATH_CONSTANTS[name];
+        if (MATH_FUNCTIONS[name]) {
+          if (!eat("(")) throw new Error("missing (");
+          const arg = expression();
+          if (!eat(")")) throw new Error("missing )");
+          return MATH_FUNCTIONS[name](arg);
+        }
+        throw new Error("unknown name");
+      }
+      if (eat("(")) {
+        const value = expression();
+        if (!eat(")")) throw new Error("missing )");
+        return value;
+      }
+      throw new Error("unexpected");
+    }
+    try {
+      const value = expression();
+      return at === tokens.length ? value : null;
+    } catch (_) { return null; }
+  }
+
+  function calculatorRequest(query) {
+    let text = String(query || "").trim().replace(/[?!=]+\s*$/, "").trim();
+    const keyword = /^(?:what(?:'s| is)|calculate|calc|compute|solve|evaluate|how much is|how many is)\b/i.test(text);
+    text = text.replace(/^(?:what(?:'s| is)|calculate|calc|compute|solve|evaluate|how much is|how many is)\b\s*/i, "").trim();
+    if (!text) return null;
+    let expr = text
+      .replace(/\bto the power of\b/gi, "^")
+      .replace(/\bmultiplied by\b/gi, "*")
+      .replace(/\bdivided by\b/gi, "/")
+      .replace(/\bplus\b/gi, "+")
+      .replace(/\bminus\b/gi, "-")
+      .replace(/\btimes\b/gi, "*")
+      .replace(/\bover\b/gi, "/")
+      .replace(/\bmod(?:ulo)?\b/gi, "%")
+      .replace(/\bsquared\b/gi, "^2")
+      .replace(/\bcubed\b/gi, "^3")
+      .replace(/[×·]/g, "*").replace(/÷/g, "/").replace(/−/g, "-")
+      .replace(/(\d)\s*[xX]\s*(\d)/g, "$1*$2")
+      .replace(/(\d+(?:\.\d+)?)\s*(?:%|percent)\s+of\s+/gi, "($1/100)*")
+      .replace(/(\d+(?:\.\d+)?)\s*%(?!\s*[\d(])/g, "($1/100)")
+      .replace(/,/g, "")
+      .replace(/\b(sqrt|abs|round|floor|ceil|sin|cos|tan|log|ln|exp)\s+([\d.]+|\([^)]*\))/gi, "$1($2)");
+    if (!/\d/.test(expr)) return null;
+    if (/^\d{4}-\d{1,2}(?:-\d{1,2})?$/.test(expr.trim())) return null;
+    if (/^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(expr.trim())) return null;
+    const strong = /[+*/^()%]|sqrt|abs|round|floor|ceil|sin|cos|tan|log|ln|exp|pi/i.test(expr);
+    const bareMinus = /^\s*-?\d+(?:\.\d+)?\s+-\s+\d+(?:\.\d+)?\s*$/.test(expr);
+    if (!strong && !(keyword && /-/.test(expr)) && !bareMinus) return null;
+    const result = evaluateMath(expr);
+    if (result == null || !Number.isFinite(result)) return null;
+    return { expression: text, result };
+  }
+
+  function calculatorWidget(request) {
+    const value = formatNumber(request.result);
+    return widgetCard(
+      '<div class="widget-head"><span class="widget-kicker">Calculator</span>' + copyButton(value) + "</div>"
+      + '<div class="calc-expression">' + esc(request.expression) + "</div>"
+      + '<div class="calc-result">= ' + esc(value) + "</div>"
+    );
+  }
+
+  /* units ------------------------------------------------------------------ */
+  function unitKey(raw) {
+    const text = String(raw || "").toLowerCase().replace(/[°º]/g, "").replace(/\./g, "")
+      .replace(/\s+/g, " ").trim();
+    const compact = text.replace(/\s+/g, "");
+    return UNIT_ALIASES[text] || UNIT_ALIASES[compact] || (UNIT_DATA[compact] ? compact : "");
+  }
+
+  function unitRequest(query) {
+    let text = String(query || "").trim().replace(/[?!.]+$/, "").replace(/,/g, "")
+      .replace(/^(?:what is|what's|convert|how much is)\s+/i, "").trim();
+    let amount = 0;
+    let from = "";
+    let to = "";
+    let match = text.match(/^(-?\d+(?:\.\d+)?)\s*([a-z°/" ]+?)\s+(?:to|in|into|as)\s+([a-z°/" ]+?)$/i);
+    if (match) {
+      amount = Number(match[1]); from = match[2]; to = match[3];
+    } else {
+      match = text.match(/^how many\s+([a-z°/" ]+?)\s+(?:is|are)\s+(-?\d+(?:\.\d+)?)\s*([a-z°/" ]+?)$/i);
+      if (match) { to = match[1]; amount = Number(match[2]); from = match[3]; }
+    }
+    if (!from || !to) return null;
+    const a = unitKey(from);
+    const b = unitKey(to);
+    if (!a || !b || UNIT_DATA[a][0] !== UNIT_DATA[b][0]) return null;
+    return { amount, from: a, to: b };
+  }
+
+  function convertUnit(value, from, to) {
+    if (UNIT_DATA[from][0] === "temp") {
+      const celsius = from === "c" ? value : from === "f" ? (value - 32) * 5 / 9 : value - 273.15;
+      if (to === "c") return celsius;
+      if (to === "f") return celsius * 9 / 5 + 32;
+      return celsius + 273.15;
+    }
+    return value * UNIT_DATA[from][1] / UNIT_DATA[to][1];
+  }
+
+  function unitWidget(request) {
+    const result = convertUnit(request.amount, request.from, request.to);
+    const fromLabel = UNIT_LABELS[request.from];
+    const toLabel = UNIT_LABELS[request.to];
+    const one = formatNumber(convertUnit(1, request.from, request.to));
+    const value = formatNumber(result) + " " + toLabel;
+    return widgetCard(
+      '<div class="widget-head"><span class="widget-kicker">Convert</span>' + copyButton(value) + "</div>"
+      + '<div class="convert-row"><span class="convert-value">' + esc(formatNumber(request.amount) + " " + fromLabel)
+      + '</span><span class="convert-arrow" aria-hidden="true">→</span><span class="convert-value">' + esc(value) + "</span></div>"
+      + '<div class="widget-note">1 ' + esc(fromLabel) + " = " + esc(one) + " " + esc(toLabel) + "</div>"
+    );
+  }
+
+  /* money ------------------------------------------------------------------ */
+  function currencyKey(raw) {
+    const text = String(raw || "").toLowerCase().replace(/\./g, "").trim();
+    return CURRENCY_ALIASES[text] || (FIAT.has(text.toUpperCase()) ? text.toUpperCase() : "");
+  }
+
+  function currencyRequest(query) {
+    const text = String(query || "").trim().replace(/[?!.]+$/, "").replace(/,/g, "")
+      .replace(/^(?:what is|what's|convert|how much is)\s+/i, "").trim();
+    let amount = 1;
+    let from = "";
+    let to = "";
+    let match = text.match(/^([$€£¥])\s*(-?\d+(?:\.\d+)?)?\s*(?:to|in|into)\s*([$€£¥])$/i);
+    if (match) {
+      amount = Number(match[2] || 1); from = currencyKey(match[1]); to = currencyKey(match[3]);
+    } else {
+      match = text.match(/^(-?\d+(?:\.\d+)?)?\s*([a-z]+)\s+(?:to|in|into)\s+([a-z]+)$/i);
+      if (match) { amount = Number(match[1] || 1); from = currencyKey(match[2]); to = currencyKey(match[3]); }
+    }
+    if (!from || !to || from === to) return null;
+    return { amount, from, to };
+  }
+
+  async function currencyWidget(request) {
+    let rate = 1;
+    let date = "";
+    if (request.from !== request.to) {
+      try {
+        const res = await fetch("https://api.frankfurter.app/latest?from=" + request.from + "&to=" + request.to);
+        if (!res.ok) throw new Error("rate");
+        const data = await res.json();
+        rate = data && data.rates ? Number(data.rates[request.to]) : NaN;
+        date = data && data.date ? data.date : "";
+      } catch (_) {
+        const res = await fetch("https://open.er-api.com/v6/latest/" + request.from);
+        if (!res.ok) throw new Error("The exchange rate service did not answer.");
+        const data = await res.json().catch(() => null);
+        rate = data && data.rates ? Number(data.rates[request.to]) : NaN;
+        date = data && data.time_last_update_utc ? data.time_last_update_utc : "";
+      }
+    }
+    if (!Number.isFinite(rate)) throw new Error("No exchange rate came back.");
+    const result = request.amount * rate;
+    const value = formatMoney(result, request.to);
+    const rateText = "1 " + request.from + " = " + formatNumber(rate) + " " + request.to
+      + (date ? " · " + new Date(date).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "");
+    return widgetCard(
+      '<div class="widget-head"><span class="widget-kicker">Currency</span>' + copyButton(value) + "</div>"
+      + '<div class="money-row"><span class="money-from">' + esc(formatMoney(request.amount, request.from))
+      + '</span><span class="convert-arrow" aria-hidden="true">→</span><span class="money-to">' + esc(value) + "</span></div>"
+      + '<div class="widget-note">' + esc(rateText) + "</div>"
+    );
+  }
+
+  /* weather ---------------------------------------------------------------- */
   function weatherPlace(query) {
-    const text = String(query || "").replace(/\b(?:weather|forecast|temperature|temp|rain|raining|snow|snowing|sunny|wind|windy|humidity|climate)\b/gi, " ")
+    const text = String(query || "").replace(new RegExp(WEATHER_WORDS.source, "gi"), " ")
       .replace(/\b(today|tomorrow|tonight|this week|now|currently|please)\b/gi, " ");
     const cleaned = text
       .replace(/^\s*(?:how(?:'s| is)|what(?:'s| is)?|will it|is it|does it)\s+(?:(?:going to|gonna)\s+)?(?:be\s+)?/i, " ")
@@ -541,27 +973,16 @@
     return cleaned.slice(0, 60);
   }
 
-  function translateRequest(query) {
-    const text = String(query || "").trim();
-    let match = text.match(/\btranslate\s+(.+?)\s+(?:to|into)\s+([a-z]+)\b/i);
-    if (!match) match = text.match(/\bhow do you say\s+(.+?)\s+in\s+([a-z]+)\b/i);
-    if (!match) match = text.match(/\bwhat is\s+(.+?)\s+in\s+([a-z]+)\b/i);
-    if (!match) return null;
-    const source = match[1].replace(/^["'\u201c]|["'\u201d]$/g, "").trim();
-    const target = LANGUAGES[match[2].toLowerCase()];
-    if (!source || !target) return null;
-    return { text: source, target, label: match[2].replace(/^./, (c) => c.toUpperCase()) };
-  }
-
-  function widgetCard(inner) {
-    return '<div class="widget">' + inner + "</div>";
+  function weatherRequest(query) {
+    if (!WEATHER_WORDS.test(query)) return null;
+    return { place: weatherPlace(query) };
   }
 
   async function weatherAt(latitude, longitude, placeName) {
     const params = new URLSearchParams({
       latitude: String(latitude), longitude: String(longitude),
       current: "temperature_2m,apparent_temperature,weather_code,wind_speed_10m",
-      daily: "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+      daily: "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset",
       timezone: "auto", forecast_days: "4",
     });
     const res = await fetch(WEATHER_API + "?" + params.toString());
@@ -579,13 +1000,18 @@
         + '<span class="weather-day-icon" aria-hidden="true">' + info[1] + "</span>"
         + '<span class="weather-day-temp">' + max + "\u00b0 <em>" + min + "\u00b0</em></span></div>";
     }).join("");
+    const sunrise = data.daily && data.daily.sunrise && data.daily.sunrise[0];
+    const sunset = data.daily && data.daily.sunset && data.daily.sunset[0];
+    const sun = sunrise && sunset
+      ? '<div class="weather-sun">Sunrise ' + esc(new Date(sunrise).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }))
+        + " · Sunset " + esc(new Date(sunset).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })) + "</div>"
+      : "";
     return widgetCard(
       '<div class="widget-head"><span class="widget-kicker">Weather</span><span class="widget-place">' + esc(placeName || "Current location") + "</span></div>"
       + '<div class="weather-now"><span class="weather-icon" aria-hidden="true">' + code[1] + "</span>"
       + '<span class="weather-temp">' + Math.round(now.temperature_2m) + "\u00b0</span>"
       + '<span class="weather-copy"><b>' + esc(code[0]) + "</b><span>Feels like " + Math.round(now.apparent_temperature) + "\u00b0 \u00b7 Wind " + Math.round(now.wind_speed_10m) + " km/h</span></span></div>"
-      + '<div class="weather-days">' + days + "</div>"
-      + '<a class="widget-link" href="https://yoph-kill.github.io/yoph-tools/weather.html" target="_blank" rel="noopener">Open full forecast</a>'
+      + '<div class="weather-days">' + days + "</div>" + sun
     );
   }
 
@@ -624,19 +1050,221 @@
     throw new Error("No location was available.");
   }
 
-  async function translateWidget(request) {
-    const params = new URLSearchParams({ q: request.text, langpair: "Autodetect|" + request.target });
-    const res = await fetch(TRANSLATE_API + "?" + params.toString());
-    if (!res.ok) throw new Error("The translation service did not answer.");
-    const data = await res.json().catch(() => null);
-    const translated = data && data.responseData && data.responseData.translatedText;
-    if (!translated) throw new Error("No translation came back.");
+  /* time ------------------------------------------------------------------- */
+  function timeRequest(query) {
+    const text = String(query || "").trim().replace(/[?!.]+$/, "");
+    if (!/\btime\b/i.test(text)) return null;
+    let place = text.replace(/^.*?\btime\b(?:\s+is\s+it)?(?:\s+(?:in|at))?\s*/i, "").trim();
+    if (/^(?:now|today|here|locally)?$/i.test(place)) place = "";
+    if (/\b(?:magazine|times|zone)\b/i.test(place)) return null;
+    return { place: place.slice(0, 60) };
+  }
+
+  async function timeWidget(place) {
+    let zone = "";
+    let label = "Your time";
+    if (place) {
+      const geoRes = await fetch(WEATHER_GEO + "?name=" + encodeURIComponent(place) + "&count=1&language=en&format=json");
+      const geo = await geoRes.json().catch(() => null);
+      const hit = geo && Array.isArray(geo.results) ? geo.results[0] : null;
+      if (!hit || !hit.timezone) throw new Error("That place was not found.");
+      zone = hit.timezone;
+      label = [hit.name, hit.country].filter(Boolean).join(", ");
+    }
+    const now = new Date();
+    const clock = new Intl.DateTimeFormat(undefined, {
+      timeZone: zone || undefined, hour: "numeric", minute: "2-digit", second: "2-digit",
+    }).format(now);
+    const day = new Intl.DateTimeFormat(undefined, {
+      timeZone: zone || undefined, weekday: "long", day: "numeric", month: "long",
+    }).format(now);
+    let offset = "";
+    try {
+      offset = new Intl.DateTimeFormat("en-US", { timeZone: zone || undefined, timeZoneName: "short" })
+        .formatToParts(now).find((part) => part.type === "timeZoneName").value;
+    } catch (_) { offset = ""; }
     return widgetCard(
-      '<div class="widget-head"><span class="widget-kicker">Translate to ' + esc(request.label) + '</span>'
-      + '<button class="widget-copy" type="button" data-copy="' + esc(translated) + '">Copy</button></div>'
-      + '<div class="translate-source">' + esc(request.text) + "</div>"
-      + '<div class="translate-result">' + esc(translated) + "</div>"
+      '<div class="widget-head"><span class="widget-kicker">Time</span>' + copyButton(clock) + "</div>"
+      + '<div class="time-place">' + esc(label) + "</div>"
+      + '<div class="time-clock">' + esc(clock) + "</div>"
+      + '<div class="widget-note">' + esc(day) + (offset ? " · " + esc(offset) : "") + "</div>"
     );
+  }
+
+  /* date ------------------------------------------------------------------- */
+  function dateRequest(query) {
+    return /^(?:what(?:'s| is)?(?: the)?\s+)?(?:date|day)(?:\s+is\s+it)?(?:\s+today)?[?!.]*$/i.test(query.trim())
+      || /^(?:today'?s\s+)?date[?!.]*$/i.test(query.trim());
+  }
+
+  function dateWidget() {
+    const now = new Date();
+    const day = new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(now);
+    const date = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long", year: "numeric" }).format(now);
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    return widgetCard(
+      '<div class="widget-head"><span class="widget-kicker">Today</span>' + copyButton(date) + "</div>"
+      + '<div class="time-clock">' + esc(day) + "</div>"
+      + '<div class="widget-note">' + esc(date) + (zone ? " · " + esc(zone) : "") + "</div>"
+    );
+  }
+
+  /* dictionary ------------------------------------------------------------- */
+  function dictionaryRequest(query) {
+    const text = String(query || "").trim().replace(/[?!.]+$/, "").trim();
+    let match = text.match(/^(?:define|definition of|meaning of)\s+(.+)$/i);
+    if (!match) match = text.match(/^what does\s+(.+?)\s+mean$/i);
+    if (!match) return null;
+    const word = match[1].replace(/^["'\u201c]|["'\u201d]$/g, "").trim();
+    return /^[a-z][a-z' -]{1,40}$/i.test(word) ? word : null;
+  }
+
+  async function dictionaryWidget(word) {
+    const res = await fetch("https://api.dictionaryapi.dev/api/v2/entries/en/" + encodeURIComponent(word));
+    if (!res.ok) throw new Error("No dictionary entry came back.");
+    const data = await res.json().catch(() => null);
+    const entry = Array.isArray(data) ? data[0] : null;
+    const meaning = entry && Array.isArray(entry.meanings) ? entry.meanings[0] : null;
+    const definition = meaning && Array.isArray(meaning.definitions) ? meaning.definitions[0] : null;
+    if (!entry || !definition) throw new Error("No dictionary entry came back.");
+    const phonetic = entry.phonetic || ((entry.phonetics || []).find((item) => item.text) || {}).text || "";
+    const example = definition.example
+      ? '<div class="dict-example">\u201c' + esc(definition.example) + "\u201d</div>" : "";
+    return widgetCard(
+      '<div class="widget-head"><span class="widget-kicker">Dictionary</span>'
+      + (meaning.partOfSpeech ? '<span class="widget-place">' + esc(meaning.partOfSpeech) + "</span>" : "") + "</div>"
+      + '<div class="dict-word">' + esc(entry.word) + (phonetic ? '<span class="dict-phonetic">' + esc(phonetic) + "</span>" : "") + "</div>"
+      + '<div class="dict-def">' + esc(definition.definition) + "</div>" + example
+      + '<div class="dict-actions">' + copyButton(definition.definition) + "</div>"
+    );
+  }
+
+  /* news ------------------------------------------------------------------- */
+  function newsRequest(query) {
+    const text = String(query || "").trim().replace(/[?!.]+$/, "").trim();
+    if (/^(?:the\s+)?(?:news|headlines|latest news|top news|breaking news|today'?s headlines)$/i.test(text)) {
+      return { query: "" };
+    }
+    let match = text.match(/^(?:latest|top|breaking|today'?s)?\s*(?:news|headlines)\s+(?:about|on|for|from)\s+(.+)$/i);
+    if (match) return { query: match[1].trim() };
+    match = text.match(/^(.+?)\s+(?:news|headlines)$/i);
+    if (match && !/^(?:good|bad|fake|latest|top|breaking)$/i.test(match[1].trim())) {
+      return { query: match[1].trim() };
+    }
+    match = text.match(/^(?:what'?s|what is)\s+(?:happening|going on)\s+(?:in|with)\s+(.+)$/i);
+    if (match) return { query: match[1].trim() };
+    return null;
+  }
+
+  async function newsWidget(request) {
+    const params = new URLSearchParams({ q: request.query, tab: "news", page: "1" });
+    const res = await fetch(API + "/api/search?" + params.toString(), { headers: { Accept: "application/json" } });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error((data && data.error) || "The news did not answer.");
+    const rows = (data && Array.isArray(data.results) ? data.results : []).slice(0, 5);
+    if (!rows.length) throw new Error("No headlines came back.");
+    const list = rows.map((row) => {
+      const meta = [row.source, row.published ? timeAgo(row.published) : ""].filter(Boolean).join(" · ");
+      return '<a class="news-item" href="' + esc(row.url) + '" target="_blank" rel="noopener">'
+        + '<span class="news-title">' + esc(row.title) + "</span>"
+        + (meta ? '<span class="news-meta">' + esc(meta) + "</span>" : "") + "</a>";
+    }).join("");
+    const place = request.query && !data.fallback ? request.query : "Top stories";
+    return widgetCard(
+      '<div class="widget-head"><span class="widget-kicker">News</span>'
+      + '<span class="widget-place">' + esc(place) + "</span></div>"
+      + '<div class="news-list">' + list + "</div>"
+    );
+  }
+
+  /* crypto ----------------------------------------------------------------- */
+  function cryptoRequest(query) {
+    let text = String(query || "").trim().replace(/[?!.]+$/, "").replace(/,/g, "")
+      .replace(/^(?:price of|how much is|what is|what's)\s+/i, "").trim();
+    let match = text.match(/^([a-z0-9 ]+?)\s+(?:price|worth)(?:\s+(?:in|to)\s+([a-z]{3}))?$/i);
+    if (!match) match = text.match(/^([a-z0-9]+)\s+(?:to|in)\s+([a-z]{3})$/i);
+    if (!match) match = text.match(/^([a-z0-9 ]+)$/i);
+    if (!match) return null;
+    const coin = CRYPTO[match[1].trim().toLowerCase()];
+    if (!coin) return null;
+    const vs = match[2] && FIAT.has(match[2].toUpperCase()) ? match[2].toUpperCase() : "USD";
+    return { coin, vs };
+  }
+
+  async function cryptoWidget(request) {
+    const params = new URLSearchParams({
+      ids: request.coin, vs_currencies: request.vs.toLowerCase(), include_24hr_change: "true",
+    });
+    const res = await fetch("https://api.coingecko.com/api/v3/simple/price?" + params.toString());
+    if (!res.ok) throw new Error("The price service did not answer.");
+    const data = await res.json().catch(() => null);
+    const row = data && data[request.coin];
+    const price = row && Number(row[request.vs.toLowerCase()]);
+    if (!Number.isFinite(price)) throw new Error("No price came back.");
+    const change = row[request.vs.toLowerCase() + "_24h_change"];
+    const up = Number(change) >= 0;
+    const changeText = Number.isFinite(Number(change))
+      ? '<span class="crypto-change ' + (up ? "up" : "down") + '">' + (up ? "▲ " : "▼ ")
+        + Math.abs(Number(change)).toFixed(2) + "% 24h</span>"
+      : "";
+    return widgetCard(
+      '<div class="widget-head"><span class="widget-kicker">Crypto</span>' + copyButton(formatMoney(price, request.vs)) + "</div>"
+      + '<div class="crypto-name">' + esc(CRYPTO_NAMES[request.coin] || request.coin) + "</div>"
+      + '<div class="crypto-row"><span class="crypto-price">' + esc(formatMoney(price, request.vs)) + "</span>" + changeText + "</div>"
+      + '<div class="widget-note">via CoinGecko</div>'
+    );
+  }
+
+  /* Wikipedia -------------------------------------------------------------- */
+  function wikiRequest(query) {
+    const text = String(query || "").trim().replace(/[?!.]+$/, "").trim();
+    const match = text.match(/^(?:who|what)\s+(?:is|are|was|were)\s+(.+)$/i)
+      || text.match(/^(?:tell me about|wiki(?:pedia)?|about)\s+(.+)$/i);
+    if (!match) return null;
+    const subject = match[1].trim();
+    return subject && subject.length <= 80 && /[a-z]/i.test(subject) ? subject : null;
+  }
+
+  async function wikiWidget(subject) {
+    const params = new URLSearchParams({ q: subject, tab: "wiki", page: "1" });
+    const res = await fetch(API + "/api/search?" + params.toString(), { headers: { Accept: "application/json" } });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error((data && data.error) || "Wikipedia did not answer.");
+    const answer = data && data.answer;
+    if (!answer || !answer.text) throw new Error("No summary came back.");
+    return widgetCard(
+      '<div class="widget-head"><span class="widget-kicker">Wikipedia</span>'
+      + '<span class="widget-place">' + esc(answer.title || subject) + "</span></div>"
+      + '<div class="wiki-text">' + esc(answer.text) + "</div>"
+      + (answer.url ? '<a class="widget-link" href="' + esc(answer.url) + '" target="_blank" rel="noopener">Read on Wikipedia</a>' : "")
+    );
+  }
+
+  function widgetRequest(query) {
+    const text = String(query || "").trim();
+    if (!text) return null;
+    const translation = translateRequest(text);
+    if (translation) return { kind: "translate", request: translation };
+    const calc = calculatorRequest(text);
+    if (calc) return { kind: "calculator", request: calc };
+    const unit = unitRequest(text);
+    if (unit) return { kind: "unit", request: unit };
+    const money = currencyRequest(text);
+    if (money) return { kind: "currency", request: money };
+    const news = newsRequest(text);
+    if (news) return { kind: "news", query: news.query };
+    const weather = weatherRequest(text);
+    if (weather) return { kind: "weather", request: weather };
+    const time = timeRequest(text);
+    if (time) return { kind: "time", request: time };
+    if (dateRequest(text)) return { kind: "date" };
+    const dictionary = dictionaryRequest(text);
+    if (dictionary) return { kind: "dictionary", word: dictionary };
+    const crypto = cryptoRequest(text);
+    if (crypto) return { kind: "crypto", request: crypto };
+    const wiki = wikiRequest(text);
+    if (wiki) return { kind: "wiki", query: wiki };
+    return null;
   }
 
   let widgetSeq = 0;
@@ -645,16 +1273,26 @@
     const seq = ++widgetSeq;
     widgets.innerHTML = "";
     widgets.hidden = true;
-    const translation = TRANSLATE_WORDS.test(query) ? translateRequest(query) : null;
-    const wantsWeather = !translation && WEATHER_WORDS.test(query);
-    const place = wantsWeather ? weatherPlace(query) : "";
-    if (!translation && !wantsWeather) return;
+    const intent = widgetRequest(query);
+    if (!intent) return;
     widgets.hidden = false;
     widgets.innerHTML = '<div class="widget-loading">Looking that up\u2026</div>';
     try {
-      const html = translation ? await translateWidget(translation)
-        : place ? await weatherWidget(place) : await currentWeather();
+      let html = "";
+      if (intent.kind === "calculator") html = calculatorWidget(intent.request);
+      else if (intent.kind === "unit") html = unitWidget(intent.request);
+      else if (intent.kind === "date") html = dateWidget();
+      else if (intent.kind === "translate") html = await translateWidget(intent.request);
+      else if (intent.kind === "currency") html = await currencyWidget(intent.request);
+      else if (intent.kind === "weather") html = intent.request.place
+        ? await weatherWidget(intent.request.place) : await currentWeather();
+      else if (intent.kind === "time") html = await timeWidget(intent.request.place);
+      else if (intent.kind === "dictionary") html = await dictionaryWidget(intent.word);
+      else if (intent.kind === "news") html = await newsWidget({ query: intent.query });
+      else if (intent.kind === "crypto") html = await cryptoWidget(intent.request);
+      else if (intent.kind === "wiki") html = await wikiWidget(intent.query);
       if (seq !== widgetSeq) return;
+      if (!html) { widgets.hidden = true; widgets.innerHTML = ""; return; }
       widgets.innerHTML = html;
     } catch (err) {
       if (seq !== widgetSeq) return;

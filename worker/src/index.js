@@ -15,8 +15,8 @@
 
 const UA = "Mozilla/5.0 (compatible; YophSearch/1.0; +https://yoph-kill.github.io/yoph-search/)";
 const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
-const TABS = ["web", "images", "wiki", "site", "ask"];
-const TTL = { web: 3600, images: 21600, wiki: 86400, site: 21600, ask: 0 };
+const TABS = ["web", "images", "wiki", "site", "ask", "news"];
+const TTL = { web: 3600, images: 21600, wiki: 86400, site: 21600, ask: 0, news: 900 };
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -78,6 +78,10 @@ function strip(html) {
 function clip(value, max) {
   const text = String(value == null ? "" : value);
   return text.length > max ? text.slice(0, max).trim() + "…" : text;
+}
+
+function xmlText(value) {
+  return strip(String(value == null ? "" : value).replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1"));
 }
 
 function hostOf(url) {
@@ -350,6 +354,107 @@ async function bingLens(query, page = 1) {
   return { results: rows, more: false };
 }
 
+/* News arrives as RSS. Google News covers a query and Bing is the fallback;
+   the BBC feed answers a bare "news" when both are blocked. */
+function rssRows(xml, limit = 12) {
+  const rows = [];
+  const seen = new Set();
+  for (const block of String(xml || "").match(/<item[\s\S]*?<\/item>/gi) || []) {
+    if (rows.length >= limit) break;
+    const title = xmlText((block.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || "");
+    const link = xmlText((block.match(/<link[^>]*>([\s\S]*?)<\/link>/i) || [])[1] || "");
+    if (!title || !/^https?:\/\//i.test(link) || seen.has(link)) continue;
+    seen.add(link);
+    const source = xmlText((block.match(/<(?:News:)?source[^>]*>([\s\S]*?)<\/(?:News:)?source>/i) || [])[1] || "");
+    const description = xmlText((block.match(/<description[^>]*>([\s\S]*?)<\/description>/i) || [])[1] || "");
+    const published = xmlText((block.match(/<pubDate[^>]*>([\s\S]*?)<\/pubDate>/i) || [])[1] || "");
+    rows.push({
+      title,
+      url: link,
+      snippet: clip(description.replace(title, "").trim(), 180),
+      source: source || hostOf(link),
+      published,
+      image: "",
+    });
+  }
+  return rows;
+}
+
+async function rss(url, timeout = 15000) {
+  const res = await get(url, { headers: { "User-Agent": BROWSER_UA, Accept: "application/rss+xml, application/xml, text/xml" }, timeout });
+  if (!res.ok) throw httpError(502, "The news feed answered " + res.status + ".");
+  return rssRows(await res.text());
+}
+
+async function jsonNews(query) {
+  const feed = query
+    ? "https://news.google.com/rss/search?q=" + encodeURIComponent(query) + "&hl=en-US&gl=US&ceid=US:en"
+    : "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en";
+  const res = await get("https://api.rss2json.com/v1/api.json?rss_url=" + encodeURIComponent(feed), {
+    headers: { "User-Agent": BROWSER_UA },
+    timeout: 20000,
+  });
+  if (!res.ok) throw httpError(502, "The news reader answered " + res.status + ".");
+  const data = await res.json().catch(() => null);
+  if (!data || data.status !== "ok" || !Array.isArray(data.items)) throw httpError(502, "The news reader sent something unreadable.");
+  return data.items.slice(0, 12).map((item) => {
+    const rawTitle = xmlText(item.title);
+    const parts = rawTitle.split(" - ");
+    const source = parts.length > 1 ? parts.pop() : (xmlText(item.author) || hostOf(item.link));
+    return {
+      title: parts.join(" - ") || rawTitle,
+      url: String(item.link || ""),
+      snippet: clip(xmlText(item.description).replace(rawTitle, "").trim(), 180),
+      source,
+      published: String(item.pubDate || ""),
+      image: String(item.thumbnail || ""),
+    };
+  }).filter((row) => row.title && /^https?:\/\//i.test(row.url));
+}
+
+async function newsLens(query) {
+  const failures = [];
+  try {
+    const rows = await jsonNews(query);
+    if (rows.length) return { results: rows, more: false };
+    failures.push("The news reader was empty.");
+  } catch (err) {
+    failures.push(String((err && err.message) || "The news reader did not answer."));
+  }
+  const feeds = [];
+  if (query) {
+    feeds.push("https://www.bing.com/news/search?q=" + encodeURIComponent(query) + "&format=RSS");
+    feeds.push("https://news.google.com/rss/search?q=" + encodeURIComponent(query) + "&hl=en-US&gl=US&ceid=US:en");
+  } else {
+    feeds.push("https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en");
+    feeds.push("https://feeds.bbci.co.uk/news/rss.xml");
+  }
+  for (const feed of feeds) {
+    try {
+      const rows = await rss(feed);
+      if (rows.length) return { results: rows, more: false };
+      failures.push("The news feed was empty.");
+    } catch (err) {
+      failures.push(String((err && err.message) || "The news feed did not answer."));
+    }
+  }
+  /* A query feed can be rate-limited while the top stories still answer.
+     Prefer a matching headline, then fall back to the top stories with a
+     flag so the page can say what it is showing. */
+  if (query) {
+    const terms = query.toLowerCase().split(/\s+/).filter((word) => word.length > 2);
+    for (const feed of ["https://feeds.bbci.co.uk/news/rss.xml", "https://www.theguardian.com/world/rss"]) {
+      try {
+        const rows = await rss(feed);
+        if (!rows.length) continue;
+        const matching = rows.filter((row) => terms.some((word) => (row.title + " " + row.snippet).toLowerCase().includes(word)));
+        return { results: matching.length ? matching : rows, more: false, fallback: !matching.length };
+      } catch (_) { /* try the next top feed */ }
+    }
+  }
+  throw httpError(502, failures[0] || "No news came back.");
+}
+
 /* Brave answers datacenter addresses with a captcha now and then, so the web
    lens falls back to Dogpile and then to Bing before it gives up. */
 async function webLens(query, page) {
@@ -475,7 +580,7 @@ async function search(req, env, ctx, url) {
   const tabParam = url.searchParams.get("tab") || "web";
   const tab = TABS.includes(tabParam) ? tabParam : "web";
   const page = Math.max(1, Math.min(10, parseInt(url.searchParams.get("page") || "1", 10) || 1));
-  if (!query) return json({ query: "", tab, page, results: [] });
+  if (!query && tab !== "news") return json({ query: "", tab, page, results: [] });
 
   const cacheable = tab !== "ask";
   const cacheKey = cacheable
@@ -498,6 +603,7 @@ async function search(req, env, ctx, url) {
   else if (tab === "wiki") body = await wikiLens(query, page);
   else if (tab === "site") body = await siteSearch(query, env);
   else if (tab === "ask") body = await askLens(query, bearer(req), env);
+  else if (tab === "news") body = await newsLens(query);
   else body = await webLens(query, page);
 
   const payload = { query, tab, page, ...body };

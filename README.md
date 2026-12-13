@@ -13,6 +13,7 @@ profile unless you sign in.
 |---|---|
 | Web | Brave Search (rendered through Jina Reader), then Dogpile, then Bing |
 | Images | Openverse and Wikimedia Commons |
+| News | Google News through RSS-to-JSON, then Bing News RSS, then BBC top stories |
 
 The Web lens scrapes Brave's rendered web results. Brave answers datacenter
 addresses with a captcha, so the browser asks Jina Reader to render the page
@@ -65,9 +66,24 @@ page number from 1 to 10. The page writes these back on every search and
 restores them on load. The **AI mode** tab is not a lens: it hands the query
 to Yoph AI in the suite (`ai.html?ask=...`) and opens the conversation there.
 
-A search for weather or a translation shows a small answer card above the
-results. The card is chosen by keywords, needs no account, and can be closed
-by changing the query.
+A search for a direct answer shows a small card above the results. The card is
+chosen by a small intent detector, needs no account, and disappears when the
+query changes. It understands:
+
+- arithmetic (`what is 8+8/5`, `20% of 50`, `sqrt 16`, `2^3`)
+- unit conversion (`10 km to miles`, `100 pounds to kg`, `20 c to f`)
+- currency (`100 usd to eur`, `€50 to £`)
+- weather (`temperature London`, `weather in New York`)
+- translation (`translate hello to spanish`, `how do you say hello in french`)
+- local time (`time in Tokyo`, `what time is it in London`)
+- dates (`what day is it`)
+- dictionary (`define serendipity`)
+- news (`news`, `climate news`, `latest news about technology`)
+- crypto (`bitcoin price`, `eth to eur`)
+- Wikipedia summaries (`who is Ada Lovelace`)
+
+The weather card keeps the current conditions, the next four days and sunrise
+and sunset; it no longer sends people away to another page.
 
 ## Account
 
