@@ -1,9 +1,9 @@
 # Yoph Search
 
 A small, free search engine for the open web. The page is static on GitHub
-Pages; it scrapes Brave Search for the web, falls back to Dogpile and then to
-Bing, and a Cloudflare Worker answers the image lens. It keeps no
-profile unless you sign in.
+Pages; it scrapes Brave Search for the web, falls back to a Cloudflare Worker
+that merges Bing with the other server-side lenses, and answers the image lens
+from the same Worker. It keeps no profile unless you sign in.
 
 **Live:** <https://yoph-kill.github.io/yoph-search/>
 
@@ -11,7 +11,7 @@ profile unless you sign in.
 
 | Lens | Sources |
 |---|---|
-| Web | Brave Search (rendered through Jina Reader), then Dogpile, then Bing |
+| Web | Brave Search (rendered through Jina Reader), then the Worker's merged web lens |
 | Images | Openverse and Wikimedia Commons |
 | News | Keyword card above results (no news tab): Google News RSS, then Bing News (publisher links only), then BBC top stories |
 
@@ -24,22 +24,21 @@ free tier allows about 20 renders a minute, and the page remembers each query
 for the session.
 
 No provider needs an API key. Brave sometimes shows Jina's reader a captcha
-and Jina's free tier can answer 429; the page retries once, then asks Dogpile
-for the same query (`POST https://www.dogpile.com/api/search` with
-`{q, page, qadf}`). Dogpile answers with JSON, so the browser reads
-`results[].clickUrl`, `title` and `description` and keeps the same list. Dogpile
-sits behind a CloudFront WAF that answers 403 to many datacenter addresses, so
-the page asks it directly, from the reader's own connection.
+and Jina's free tier can answer 429; the page retries once, then asks the
+Worker for the same query. Dogpile is not called from the page: its endpoint
+sends no CORS headers, so a browser request can never read the answer. The
+Worker calls Dogpile server-side instead, where CORS does not apply.
 
-If that fails too the page asks the Worker for the same query and the Worker
-scrapes Bing (`https://www.bing.com/search?q=...&first=...`). Bing renders its
-results in plain HTML, so no reader proxy is involved; the Worker decodes
-Bing's `bing.com/ck/a?u=a1<base64>` redirects back to the real URLs. Bing
-answers datacenter addresses, which is why it is the server-side lens. It
-answers `first=11` with the first page again for anything that is not a real
-browser, so this last fallback has one page of results and no next page.
+The Worker scrapes Bing (`https://www.bing.com/search?q=...&first=...`) and
+merges it with Wikipedia, its RSS feeds, Marginalia and, when the page is
+thin, Brave through Jina and Dogpile. Bing renders its results in plain HTML,
+so no reader proxy is involved; the Worker decodes Bing's
+`bing.com/ck/a?u=a1<base64>` redirects back to the real URLs. Bing answers
+datacenter addresses, which is why it is the server-side lens. It answers
+`first=11` with the first page again for anything that is not a real browser,
+so this fallback has one page of results and no next page.
 
-Only if all three are blocked does the page ask the user to try again. The
+Only if both are blocked does the page ask the user to try again. The
 Worker's image sources can also throttle; the rest still answer.
 
 Every list is cleaned and ranked before it is shown. Tracking parameters such

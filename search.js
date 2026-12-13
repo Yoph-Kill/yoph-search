@@ -13,7 +13,6 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
   const AUTH = "https://yoph.yoph-tools.workers.dev/";
   const AI_PAGE = "https://yoph-kill.github.io/yoph-tools/ai.html";
   const BRAVE_PROXY = "https://r.jina.ai/";
-  const DOGPILE_API = "https://www.dogpile.com/api/search";
   const WEATHER_GEO = "https://geocoding-api.open-meteo.com/v1/search";
   const WEATHER_API = "https://api.open-meteo.com/v1/forecast";
   const TRANSLATE_API = "https://api.mymemory.translated.net/get";
@@ -383,9 +382,7 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
   }
 
   const braveCache = new Map();
-  const dogpileCache = new Map();
   let braveDownUntil = 0;
-  let dogpileDownUntil = 0;
   const downFor = (ms) => Date.now() + ms;
   const timeoutSignal = (ms) => (typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined);
 
@@ -440,62 +437,6 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
     throw new Error((failure && failure.message ? failure.message : "Brave did not answer.") + " Try again in a moment.");
   }
 
-  const plain = (value) => {
-    const holder = document.createElement("div");
-    holder.innerHTML = String(value == null ? "" : value);
-    return (holder.textContent || "").replace(/\s+/g, " ").trim();
-  };
-
-  const dogpileRows = (data, depth = 0) => {
-    if (!data || typeof data !== "object" || depth > 3) return [];
-    if (Array.isArray(data)) return data.some((item) => item && (item.clickUrl || item.url)) ? data : [];
-    for (const key of ["results", "web", "organic", "items"]) {
-      const found = dogpileRows(data[key], depth + 1);
-      if (found.length) return found;
-    }
-    for (const value of Object.values(data)) {
-      const found = dogpileRows(value, depth + 1);
-      if (found.length) return found;
-    }
-    return [];
-  };
-
-  async function dogpileSearch(query, page = 1) {
-    const key = query.toLowerCase() + "|" + page;
-    if (dogpileCache.has(key)) return dogpileCache.get(key);
-    if (Date.now() < dogpileDownUntil) throw new Error("Dogpile is unavailable.");
-    const res = await fetch(DOGPILE_API, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ q: query, page, qadf: "moderate" }),
-      signal: timeoutSignal(10000),
-    });
-    if (!res.ok) {
-      if (res.status === 401 || res.status === 403 || res.status === 429) dogpileDownUntil = downFor(5 * 60 * 1000);
-      throw new Error("Dogpile answered " + res.status + ".");
-    }
-    const data = await res.json().catch(() => null);
-    const rows = [];
-    const seen = new Set();
-    for (const item of dogpileRows(data)) {
-      const url = String(item.clickUrl || item.url || "");
-      if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
-      seen.add(url);
-      rows.push({
-        title: plain(item.title) || displayUrl(url),
-        url,
-        href: url,
-        snippet: plain(item.description).slice(0, 320),
-        source: "Dogpile",
-      });
-      if (rows.length >= 24) break;
-    }
-    if (!rows.length) throw new Error("Dogpile did not return web results.");
-    const out = { results: rows, more: rows.length >= 10 };
-    dogpileCache.set(key, out);
-    return out;
-  }
-
   async function workerWebSearch(query, page) {
     const params = new URLSearchParams({ q: query, tab: "web", page: String(page) });
     const res = await fetch(API + "/api/search?" + params.toString(), { headers: { Accept: "application/json" }, signal: timeoutSignal(15000) });
@@ -510,7 +451,7 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
   async function webSearch(query, page) {
     const failures = [];
     const asked = providerQuery(query);
-    for (const lens of [braveSearch, dogpileSearch, workerWebSearch]) {
+    for (const lens of [braveSearch, workerWebSearch]) {
       try {
         const data = await lens(asked, page);
         if (data && Array.isArray(data.results)) {
