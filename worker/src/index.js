@@ -88,6 +88,72 @@ function hostOf(url) {
   try { return new URL(url).hostname.replace(/^www\./, ""); } catch (_) { return ""; }
 }
 
+const TRACKING_PARAMS = new Set([
+  "msockid", "gclid", "fbclid", "mc_cid", "mc_eid", "cmpid", "oc",
+  "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
+  "at_medium", "at_campaign", "ref_src", "ref_url",
+]);
+
+const MS_HOST = /(^|\.)(?:microsoft\.com|microsoft365\.com|msn\.com|bing\.com|office\.com|office\.net|live\.com|outlook\.com|windows\.com|windowsupdate\.com|microsoftonline\.com|sharepoint\.com|xbox\.com|azure\.com)$/i;
+
+const MS_QUERY = /\b(?:microsoft|windows(?:\s+(?:10|11|8|7|xp|vista|server|update|os|laptop|pc|computer|download|activation|key|iso|install|installer|defender|terminal|powershell|explorer|search|store|media|player|movie|photos|calendar|mail|copilot|365))?|msn|bing|outlook|excel|onedrive|sharepoint|xbox|azure|powerpoint|microsoft\s*365|office\s*365|microsoft\s*office|ms\s*office|office\s+(?:suite|app|software|install|download|update|login|365)|microsoft\s*word|ms\s*word|microsoft\s*teams|visual\s*studio|surface\s*(?:pro|laptop|book|go|hub)|copilot|internet\s*explorer|microsoft\s*edge)\b/i;
+
+/* Search engines decorate outbound links with tracking parameters, and Bing
+   News wraps every story in its own redirect. Strip both so a result points
+   at the publisher instead of at a Microsoft host. */
+function cleanUrl(value) {
+  const raw = String(value == null ? "" : value).replace(/&amp;/g, "&").trim();
+  try {
+    const url = new URL(raw);
+    if (/(^|\.)bing\.com$/i.test(url.hostname)) {
+      if (/\/news\/apiclick\.aspx$/i.test(url.pathname)) {
+        const target = url.searchParams.get("url");
+        if (target && /^https?:\/\//i.test(target)) return cleanUrl(target);
+      }
+      if (/^\/ck\/a/i.test(url.pathname)) {
+        const target = bingTarget(raw);
+        if (target) return cleanUrl(target);
+      }
+    }
+    for (const key of [...url.searchParams.keys()]) {
+      if (TRACKING_PARAMS.has(key.toLowerCase())) url.searchParams.delete(key);
+    }
+    url.hash = "";
+    return url.toString();
+  } catch (_) {
+    return raw;
+  }
+}
+
+/* Microsoft's engines rank Microsoft's own pages high for nearly every query.
+   Keep those pages where they belong: when the query is not about Microsoft,
+   demote them and drop them once enough independent results exist. */
+function rankResults(rows, query, options = {}) {
+  const list = Array.isArray(rows) ? rows : [];
+  const aboutMicrosoft = MS_QUERY.test(String(query || ""));
+  const seen = new Set();
+  const cleaned = [];
+  for (const row of list) {
+    if (!row || typeof row !== "object") continue;
+    const url = cleanUrl(row.url || row.href || "");
+    const href = cleanUrl(row.href || row.url || "") || url;
+    if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
+    seen.add(url);
+    cleaned.push({ ...row, url, href });
+  }
+  if (aboutMicrosoft) return cleaned;
+  const keep = [];
+  const microsoft = [];
+  for (const row of cleaned) {
+    if (MS_HOST.test(hostOf(row.url))) microsoft.push(row);
+    else keep.push(row);
+  }
+  const allowance = options.keepMicrosoft == null ? 2 : options.keepMicrosoft;
+  const ranked = keep.length >= 5 ? keep : keep.concat(microsoft.slice(0, allowance));
+  if (ranked.length) return ranked;
+  return options.allowMicrosoftFallback === false ? [] : cleaned;
+}
+
 /* --------------------------------------------------------------- providers */
 
 async function wikipedia(query, limit = 10, page = 1) {
@@ -368,7 +434,7 @@ function rssRows(xml, limit = 12) {
   for (const block of String(xml || "").match(/<item[\s\S]*?<\/item>/gi) || []) {
     if (rows.length >= limit) break;
     const title = xmlText((block.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || "");
-    const link = xmlText((block.match(/<link[^>]*>([\s\S]*?)<\/link>/i) || [])[1] || "");
+    const link = cleanUrl(xmlText((block.match(/<link[^>]*>([\s\S]*?)<\/link>/i) || [])[1] || ""));
     if (!title || !/^https?:\/\//i.test(link) || seen.has(link)) continue;
     seen.add(link);
     const source = xmlText((block.match(/<(?:News:)?source[^>]*>([\s\S]*?)<\/(?:News:)?source>/i) || [])[1] || "");
@@ -392,54 +458,28 @@ async function rss(url, timeout = 15000) {
   return rssRows(await res.text());
 }
 
-async function jsonNews(query) {
-  const feed = query
-    ? "https://news.google.com/rss/search?q=" + encodeURIComponent(query) + "&hl=en-US&gl=US&ceid=US:en"
-    : "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en";
-  const res = await get("https://api.rss2json.com/v1/api.json?rss_url=" + encodeURIComponent(feed), {
-    headers: { "User-Agent": BROWSER_UA },
-    timeout: 20000,
-  });
-  if (!res.ok) throw httpError(502, "The news reader answered " + res.status + ".");
-  const data = await res.json().catch(() => null);
-  if (!data || data.status !== "ok" || !Array.isArray(data.items)) throw httpError(502, "The news reader sent something unreadable.");
-  return data.items.slice(0, 12).map((item) => {
-    const rawTitle = xmlText(item.title);
-    const parts = rawTitle.split(" - ");
-    const source = parts.length > 1 ? parts.pop() : (xmlText(item.author) || hostOf(item.link));
-    return {
-      title: parts.join(" - ") || rawTitle,
-      url: String(item.link || ""),
-      snippet: clip(xmlText(item.description).replace(rawTitle, "").trim(), 180),
-      source,
-      published: String(item.pubDate || ""),
-      image: String(item.thumbnail || ""),
-    };
-  }).filter((row) => row.title && /^https?:\/\//i.test(row.url));
-}
-
 async function newsLens(query) {
   const failures = [];
-  try {
-    const rows = await jsonNews(query);
-    if (rows.length) return { results: rows, more: false };
-    failures.push("The news reader was empty.");
-  } catch (err) {
-    failures.push(String((err && err.message) || "The news reader did not answer."));
-  }
-  const feeds = [];
-  if (query) {
-    feeds.push("https://www.bing.com/news/search?q=" + encodeURIComponent(query) + "&format=RSS");
-    feeds.push("https://news.google.com/rss/search?q=" + encodeURIComponent(query) + "&hl=en-US&gl=US&ceid=US:en");
-  } else {
-    feeds.push("https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en");
-    feeds.push("https://feeds.bbci.co.uk/news/rss.xml");
-  }
+  const feeds = query
+    ? [
+      "https://news.google.com/rss/search?q=" + encodeURIComponent(query) + "&hl=en-US&gl=US&ceid=US:en",
+      "https://www.bing.com/news/search?q=" + encodeURIComponent(query) + "&format=RSS",
+    ]
+    : [
+      "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en",
+      "https://feeds.bbci.co.uk/news/rss.xml",
+    ];
+  /* Bing News wraps stories in bing.com redirects and many of them resolve to
+     msn.com. Keep only links that reach an independent publisher. */
+  const usable = (rows) => {
+    const results = rankResults(rows, query, { keepMicrosoft: 0, allowMicrosoftFallback: false });
+    return results.length ? { results, more: false } : null;
+  };
   for (const feed of feeds) {
     try {
-      const rows = await rss(feed);
-      if (rows.length) return { results: rows, more: false };
-      failures.push("The news feed was empty.");
+      const found = usable(await rss(feed));
+      if (found) return found;
+      failures.push("The news feed had no publisher stories.");
     } catch (err) {
       failures.push(String((err && err.message) || "The news feed did not answer."));
     }
@@ -454,7 +494,10 @@ async function newsLens(query) {
         const rows = await rss(feed);
         if (!rows.length) continue;
         const matching = rows.filter((row) => terms.some((word) => (row.title + " " + row.snippet).toLowerCase().includes(word)));
-        return { results: matching.length ? matching : rows, more: false, fallback: !matching.length };
+        const found = usable(matching.length ? matching : rows);
+        if (!found) continue;
+        found.fallback = !matching.length;
+        return found;
       } catch (_) { /* try the next top feed */ }
     }
   }
@@ -467,7 +510,9 @@ async function webLens(query, page) {
   const failures = [];
   for (const lens of [braveLens, dogpileLens, bingLens]) {
     try {
-      return await lens(query, page);
+      const data = await lens(query, page);
+      const results = rankResults(data.results, query, { keepMicrosoft: 2 });
+      return { ...data, results, more: Boolean(data.more && results.length >= 10) };
     } catch (err) {
       failures.push(String((err && err.message) || "did not answer").replace(/\s*Try again in a moment\.?$/i, ""));
     }
@@ -590,7 +635,7 @@ async function search(req, env, ctx, url) {
 
   const cacheable = tab !== "ask";
   const cacheKey = cacheable
-    ? new Request("https://yoph-search-cache.internal/v2/" + tab + "/" + page + "/" + encodeURIComponent(query.toLowerCase()), { method: "GET" })
+    ? new Request("https://yoph-search-cache.internal/v3/" + tab + "/" + page + "/" + encodeURIComponent(query.toLowerCase()), { method: "GET" })
     : null;
   if (cacheKey) {
     const hit = await caches.default.match(cacheKey);

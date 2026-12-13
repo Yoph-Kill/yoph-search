@@ -13,7 +13,7 @@ profile unless you sign in.
 |---|---|
 | Web | Brave Search (rendered through Jina Reader), then Dogpile, then Bing |
 | Images | Openverse and Wikimedia Commons |
-| News | Answer card only: Google News through RSS-to-JSON, then Bing News RSS, then BBC top stories |
+| News | Answer card only: Google News RSS, then Bing News (publisher links only), then BBC top stories |
 
 The Web lens scrapes Brave's rendered web results. Brave answers datacenter
 addresses with a captcha, so the browser asks Jina Reader to render the page
@@ -40,6 +40,14 @@ browser, so this last fallback has one page of results and no next page.
 
 Only if all three are blocked does the page ask the user to try again. The
 Worker's image sources can also throttle; the rest still answer.
+
+Every list is cleaned before it is shown. Tracking parameters such as
+`msockid` and `utm_*` are removed, Bing's redirect links are resolved to the
+publisher, and Microsoft-owned pages (`microsoft.com`, `msn.com`, `bing.com`
+and friends) are demoted. When the query is not about Microsoft and at least
+five independent results exist, those pages are dropped, so a Bing fallback
+cannot fill the page with Microsoft links. The same rule keeps the news card
+on publisher stories instead of MSN or Bing wrappers.
 
 ## Pages
 

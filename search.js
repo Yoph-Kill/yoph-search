@@ -73,9 +73,81 @@
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
+  const TRACKING_PARAMS = new Set([
+    "msockid", "gclid", "fbclid", "mc_cid", "mc_eid", "cmpid", "oc",
+    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
+    "at_medium", "at_campaign", "ref_src", "ref_url",
+  ]);
+  const MS_HOST = /(^|\.)(?:microsoft\.com|microsoft365\.com|msn\.com|bing\.com|office\.com|office\.net|live\.com|outlook\.com|windows\.com|windowsupdate\.com|microsoftonline\.com|sharepoint\.com|xbox\.com|azure\.com)$/i;
+  const MS_QUERY = /\b(?:microsoft|windows(?:\s+(?:10|11|8|7|xp|vista|server|update|os|laptop|pc|computer|download|activation|key|iso|install|installer|defender|terminal|powershell|explorer|search|store|media|player|movie|photos|calendar|mail|copilot|365))?|msn|bing|outlook|excel|onedrive|sharepoint|xbox|azure|powerpoint|microsoft\s*365|office\s*365|microsoft\s*office|ms\s*office|office\s+(?:suite|app|software|install|download|update|login|365)|microsoft\s*word|ms\s*word|microsoft\s*teams|visual\s*studio|surface\s*(?:pro|laptop|book|go|hub)|copilot|internet\s*explorer|microsoft\s*edge)\b/i;
+
+  function bingTarget(href) {
+    const link = String(href || "").replace(/&amp;/g, "&");
+    if (!/^https?:\/\//i.test(link)) return "";
+    if (!/bing\.com\/ck\/a/i.test(link)) return link;
+    const match = link.match(/[?&]u=a1([^&]+)/);
+    if (!match) return "";
+    const b64 = match[1].replace(/-/g, "+").replace(/_/g, "/");
+    try { return atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)); } catch (_) { return ""; }
+  }
+
+  function cleanUrl(value) {
+    const raw = String(value == null ? "" : value).replace(/&amp;/g, "&").trim();
+    try {
+      const url = new URL(raw);
+      if (/(^|\.)bing\.com$/i.test(url.hostname)) {
+        if (/\/news\/apiclick\.aspx$/i.test(url.pathname)) {
+          const target = url.searchParams.get("url");
+          if (target && /^https?:\/\//i.test(target)) return cleanUrl(target);
+        }
+        if (/^\/ck\/a/i.test(url.pathname)) {
+          const target = bingTarget(raw);
+          if (target) return cleanUrl(target);
+        }
+      }
+      for (const key of [...url.searchParams.keys()]) {
+        if (TRACKING_PARAMS.has(key.toLowerCase())) url.searchParams.delete(key);
+      }
+      url.hash = "";
+      return url.toString();
+    } catch (_) { return raw; }
+  }
+
+  function hostOf(url) {
+    try { return new URL(url).hostname.replace(/^www\./, ""); } catch (_) { return ""; }
+  }
+
+  /* Bing and other engines rank Microsoft-owned pages high for nearly every
+     query. Keep them where they belong: when the query is not about Microsoft,
+     demote them and drop them once enough independent results exist. */
+  function rankResults(rows, query, keepMicrosoft = 2, allowMicrosoftFallback = true) {
+    const list = Array.isArray(rows) ? rows : [];
+    const aboutMicrosoft = MS_QUERY.test(String(query || ""));
+    const seen = new Set();
+    const cleaned = [];
+    for (const row of list) {
+      if (!row || typeof row !== "object") continue;
+      const url = cleanUrl(row.url || row.href || "");
+      const href = cleanUrl(row.href || row.url || "") || url;
+      if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
+      seen.add(url);
+      cleaned.push({ ...row, url, href });
+    }
+    if (aboutMicrosoft) return cleaned;
+    const keep = [];
+    const microsoft = [];
+    for (const row of cleaned) {
+      if (MS_HOST.test(hostOf(row.url))) microsoft.push(row);
+      else keep.push(row);
+    }
+    const ranked = keep.length >= 5 ? keep : keep.concat(microsoft.slice(0, keepMicrosoft));
+    if (ranked.length) return ranked;
+    return allowMicrosoftFallback ? cleaned : [];
+  }
+
   const displayUrl = (url) => {
     try {
-      const u = new URL(url);
+      const u = new URL(cleanUrl(url));
       const host = u.hostname.replace(/^www\./, "");
       const path = u.pathname === "/" ? "" : u.pathname;
       return host + path + (u.search || "");
@@ -505,7 +577,12 @@
     const failures = [];
     for (const lens of [braveSearch, dogpileSearch, workerWebSearch]) {
       try {
-        return await lens(query, page);
+        const data = await lens(query, page);
+        if (data && Array.isArray(data.results)) {
+          data.results = rankResults(data.results, query, 2, true);
+          data.more = Boolean(data.more && data.results.length >= 10);
+        }
+        return data;
       } catch (err) {
         failures.push(String((err && err.message) || "did not answer").replace(/\s*Try again in a moment\.?$/i, ""));
       }
@@ -1303,7 +1380,7 @@
     const res = await fetch(API + "/api/search?" + params.toString(), { headers: { Accept: "application/json" } });
     const data = await res.json().catch(() => null);
     if (!res.ok) throw new Error((data && data.error) || "The news did not answer.");
-    const rows = (data && Array.isArray(data.results) ? data.results : []).slice(0, 5);
+    const rows = rankResults(data && Array.isArray(data.results) ? data.results : [], request.query, 0, false).slice(0, 5);
     if (!rows.length) throw new Error("No headlines came back.");
     const list = rows.map((row) => {
       const meta = [row.source, row.published ? timeAgo(row.published) : ""].filter(Boolean).join(" · ");
