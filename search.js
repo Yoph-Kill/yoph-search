@@ -361,24 +361,43 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
       '<button type="button" class="page-button" data-page="' + (state.page + 1) + '"' + (more ? "" : " disabled") + ">Next</button>";
   }
 
-  function render(data) {
-    hideNote();
-    const rows = Array.isArray(data.results) ? data.results : [];
+  /* The line above the results. A direct answer (arithmetic, units, money,
+     weather, a summary) is an answer, so the page must not call that search
+     "no results" or tell the person nothing answered. */
+  let shownRows = -1;        // results on screen; -1 while a search is running
+  let answering = false;     // an answer card is on screen, or on its way
+  let shownNote = "";
+
+  function paintSummary() {
     const corrected = state.correctedFrom
       ? " \u00b7 corrected from \u201c" + state.correctedFrom + "\u201d"
       : "";
-    count.textContent = rows.length
-      ? rows.length + " result" + (rows.length === 1 ? "" : "s") + " for \u201c" + state.q + "\u201d" + corrected
-      : "No results for \u201c" + state.q + "\u201d";
+    if (shownRows > 0) {
+      count.textContent = shownRows + " result" + (shownRows === 1 ? "" : "s")
+        + " for \u201c" + state.q + "\u201d" + corrected;
+      hideNote();
+    } else if (answering) {
+      count.textContent = "Answer for \u201c" + state.q + "\u201d" + corrected;
+      hideNote();
+    } else if (shownRows === 0) {
+      count.textContent = "No results for \u201c" + state.q + "\u201d" + corrected;
+      showNote(shownNote || "Nothing answered to that. Try a broader word.");
+    }
+  }
+
+  function render(data) {
+    const rows = Array.isArray(data.results) ? data.results : [];
+    shownRows = rows.length;
+    shownNote = String(data.note || "");
     if (!rows.length) {
       results.innerHTML = "";
-      showNote(data.note || "Nothing answered to that. Try a broader word.");
     } else if (state.tab === "images") {
       results.innerHTML = '<div class="images">' + rows.map(imageCard).join("") + "</div>";
     } else {
       results.innerHTML = rows.map(resultItem).join("");
     }
     renderPager(Boolean(data.more));
+    paintSummary();
   }
 
   const braveCache = new Map();
@@ -487,6 +506,10 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
 
   async function promoteWikipedia(data) {
     if (state.tab !== "web" || !Array.isArray(data.results)) return;
+    /* A computed answer (12*(3+4), 5 km to miles, the weather) is the better
+       card. Promoting a Wikipedia article over it used to throw that answer
+       away, so a query with a direct answer keeps it. */
+    if (widgetRequest(state.q)) return;
     const hit = wikipediaHit(data.results);
     if (!hit) return;
     try {
@@ -496,6 +519,7 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
       widgetSeq += 1;
       widgets.innerHTML = html;
       widgets.hidden = false;
+      answering = true;
     } catch (_) { /* leave the ordinary result in place */ }
   }
 
@@ -503,6 +527,8 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
     document.body.classList.add("busy");
     hideNote();
     results.innerHTML = "";
+    shownRows = -1;
+    shownNote = "";
     count.textContent = "Searching\u2026";
     pager.hidden = true;
     try {
@@ -518,6 +544,7 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
       if (state.tab === "web") await promoteWikipedia(data || {});
       render(data || {});
     } catch (err) {
+      shownRows = -1;
       count.textContent = "";
       showNote(err.message || "The search did not answer. Try again.");
     } finally {
@@ -530,6 +557,7 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
     document.documentElement.dataset.page = onResults ? "results" : "home";
     if (!onResults) {
       document.title = "Yoph Search";
+      answering = false;
       widgets.hidden = true;
       widgets.innerHTML = "";
       setTimeout(() => homeInput.focus(), 30);
@@ -556,6 +584,7 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
       runWidgets(state.q);
     } else {
       widgetSeq += 1;
+      answering = false;
       widgets.hidden = true;
       widgets.innerHTML = "";
     }
@@ -1366,7 +1395,13 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
     widgets.innerHTML = "";
     widgets.hidden = true;
     const intent = widgetRequest(query);
-    if (!intent) return;
+    if (!intent) {
+      answering = false;
+      if (shownRows >= 0) paintSummary();
+      return;
+    }
+    answering = true;
+    paintSummary();
     widgets.hidden = false;
     widgets.innerHTML = '<div class="widget-loading">Looking that up\u2026</div>';
     try {
@@ -1384,12 +1419,21 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
       else if (intent.kind === "crypto") html = await cryptoWidget(intent.request);
       else if (intent.kind === "wiki") html = await wikiWidget(intent.query);
       if (seq !== widgetSeq) return;
-      if (!html) { widgets.hidden = true; widgets.innerHTML = ""; return; }
+      if (!html) {
+        answering = false;
+        widgets.hidden = true;
+        widgets.innerHTML = "";
+        if (shownRows >= 0) paintSummary();
+        return;
+      }
       widgets.innerHTML = html;
+      paintSummary();
     } catch (err) {
       if (seq !== widgetSeq) return;
+      answering = false;
       widgets.hidden = true;
       widgets.innerHTML = "";
+      if (shownRows >= 0) paintSummary();
     }
   }
 
