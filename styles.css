@@ -78,7 +78,7 @@ html[data-page="results"] .home { display: none; }
 .search-glyph img { width: 16px; height: 16px; object-fit: contain; display: block; }
 .mode {
   flex: none; display: grid; place-items: center;
-  height: 30px; min-width: 62px; padding: 0 12px;
+  height: 30px; padding: 0 12px;
   border: 1px solid var(--line); border-radius: var(--r-pill);
   background: none; color: var(--dim);
   font-size: 12px; white-space: nowrap; cursor: pointer;
