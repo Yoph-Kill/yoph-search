@@ -96,7 +96,7 @@ async function wikipedia(query, limit = 10, page = 1) {
     + "&gsrsearch=" + encodeURIComponent(query)
     + "&gsrlimit=" + limit + "&gsroffset=" + offset
     + "&prop=extracts|pageimages&exintro=1&explaintext=1"
-    + "&piprop=thumbnail&pithumbsize=240&format=json&origin=*";
+    + "&piprop=thumbnail&pithumbsize=480&format=json&origin=*";
   const res = await get(url, { headers: { "User-Agent": UA } });
   if (!res.ok) throw httpError(502, "Wikipedia answered " + res.status + ".");
   const data = await res.json().catch(() => null);
@@ -111,7 +111,13 @@ async function wikipedia(query, limit = 10, page = 1) {
   }));
   const first = pages[0];
   const answer = first && first.extract
-    ? { title: String(first.title || query), text: clip(first.extract, 700), url: results[0] ? results[0].url : "", source: "Wikipedia" }
+    ? {
+      title: String(first.title || query),
+      text: clip(first.extract, 700),
+      url: results[0] ? results[0].url : "",
+      image: results[0] ? results[0].thumbnail : "",
+      source: "Wikipedia",
+    }
     : null;
   return { results, answer, more: Boolean(data && data.continue) };
 }
@@ -584,7 +590,7 @@ async function search(req, env, ctx, url) {
 
   const cacheable = tab !== "ask";
   const cacheKey = cacheable
-    ? new Request("https://yoph-search-cache.internal/" + tab + "/" + page + "/" + encodeURIComponent(query.toLowerCase()), { method: "GET" })
+    ? new Request("https://yoph-search-cache.internal/v2/" + tab + "/" + page + "/" + encodeURIComponent(query.toLowerCase()), { method: "GET" })
     : null;
   if (cacheKey) {
     const hit = await caches.default.match(cacheKey);

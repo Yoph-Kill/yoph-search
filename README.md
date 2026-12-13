@@ -68,7 +68,8 @@ to Yoph AI in the suite (`ai.html?ask=...`) and opens the conversation there.
 
 A search for a direct answer shows a small card above the results. The card is
 chosen by a small intent detector, needs no account, and disappears when the
-query changes. It understands:
+query changes. Cards carry no title bar or copy button; the answer is the card.
+It understands:
 
 - arithmetic (`what is 8+8/5`, `20% of 50`, `sqrt 16`, `2^3`)
 - unit conversion (`10 km to miles`, `100 pounds to kg`, `20 c to f`)
@@ -81,6 +82,12 @@ query changes. It understands:
 - news (`news`, `climate news`, `latest news about technology`)
 - crypto (`bitcoin price`, `eth to eur`)
 - Wikipedia summaries (`who is Ada Lovelace`)
+
+Before searching, a small spell checker fixes common typos and asks
+LanguageTool for a single safe replacement; ambiguous suggestions and Yoph
+brand names are left alone. The corrected query is written back to the URL and
+the result count says what it was corrected from. Wikipedia cards show the
+article's lead image when Wikipedia has one.
 
 The weather card keeps the current conditions, the next four days and sunrise
 and sunset; it no longer sends people away to another page.

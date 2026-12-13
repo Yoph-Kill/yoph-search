@@ -48,6 +48,7 @@
     token: "",
     user: null,
     themeMode: "system",
+    correctedFrom: "",
   };
   try { state.token = cookieToken() || localStorage.getItem(K_TOKEN) || ""; } catch (_) { state.token = cookieToken() || ""; }
   if (state.token) { try { localStorage.setItem(K_TOKEN, state.token); } catch (_) { /* private */ } }
@@ -223,6 +224,106 @@
     state.page = Math.max(1, Math.min(10, parseInt(params.get("page") || "1", 10) || 1));
   }
 
+  /* spelling --------------------------------------------------------------- */
+  /* Search queries are short, so a small map catches the typos people type
+     most often. LanguageTool handles the rest, but only when it offers a
+     single replacement; a list of guesses is more likely to mangle a name. */
+  const COMMON_FIXES = {
+    teh: "the", adn: "and", recieve: "receive", recieved: "received", recieving: "receiving",
+    seperate: "separate", seperately: "separately", definately: "definitely", definatly: "definitely",
+    occured: "occurred", occuring: "occurring", occurence: "occurrence", untill: "until",
+    wich: "which", becuase: "because", becasue: "because", thier: "their", freind: "friend",
+    freinds: "friends", beleive: "believe", belive: "believe", acheive: "achieve",
+    acheived: "achieved", accomodate: "accommodate", accomodation: "accommodation",
+    arguement: "argument", calender: "calendar", cemetary: "cemetery", comming: "coming",
+    comitted: "committed", concious: "conscious", curiousity: "curiosity",
+    enviroment: "environment", existance: "existence", familar: "familiar", finaly: "finally",
+    goverment: "government", grammer: "grammar", happend: "happened", harrass: "harass",
+    immediatly: "immediately", independant: "independent", knowlege: "knowledge",
+    liason: "liaison", libary: "library", lisence: "license", maintainance: "maintenance",
+    millenium: "millennium", neccessary: "necessary", necesary: "necessary",
+    noticable: "noticeable", occassion: "occasion", occassionally: "occasionally",
+    offical: "official", paralell: "parallel", particulary: "particularly", peice: "piece",
+    posession: "possession", prefered: "preferred", priviledge: "privilege",
+    probaly: "probably", probally: "probably", proffesional: "professional",
+    publically: "publicly", questionaire: "questionnaire", realy: "really",
+    reccomend: "recommend", recomend: "recommend", refered: "referred", relevent: "relevant",
+    religous: "religious", remeber: "remember", responsability: "responsibility",
+    rythm: "rhythm", schedual: "schedule", shedule: "schedule", similiar: "similar",
+    sincerly: "sincerely", speach: "speech", succesful: "successful",
+    successfull: "successful", suprise: "surprise", temprature: "temperature",
+    tommorow: "tomorrow", tommorrow: "tomorrow", truely: "truly",
+    unfortunatly: "unfortunately", wierd: "weird", writting: "writing",
+    helo: "hello", wrld: "world", wrold: "world",
+    wheather: "weather", weathr: "weather", londn: "london", lodon: "london", lndon: "london",
+    gogle: "google", githb: "github", yotube: "youtube", wikipeda: "wikipedia",
+    defintion: "definition", dictonary: "dictionary", currancy: "currency",
+    curency: "currency", calclator: "calculator", transalte: "translate",
+    sarch: "search", serch: "search", serach: "search",
+  };
+  const PROTECTED_QUERY = /\b(?:yoph\w*|openhands|github|cloudflare|electron|brave)\b/i;
+
+  function fixCommonTypos(query) {
+    return String(query || "").replace(/[A-Za-z][A-Za-z'’\-]*/g, (word) => {
+      const fix = COMMON_FIXES[word.toLowerCase()];
+      if (!fix) return word;
+      if (word === word.toUpperCase()) return fix.toUpperCase();
+      if (word[0] === word[0].toUpperCase()) return fix[0].toUpperCase() + fix.slice(1);
+      return fix;
+    });
+  }
+
+  async function languageToolFix(text) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    try {
+      const res = await fetch("https://api.languagetool.org/v2/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ text, language: "en-US" }),
+        signal: controller.signal,
+      });
+      if (!res.ok) return text;
+      const data = await res.json().catch(() => null);
+      const matches = (data && Array.isArray(data.matches) ? data.matches : [])
+        .filter((match) => match && match.rule && match.rule.issueType === "misspelling"
+          && Array.isArray(match.replacements) && match.replacements.length === 1)
+        .sort((a, b) => b.offset - a.offset);
+      let fixed = text;
+      for (const match of matches) {
+        const original = text.slice(match.offset, match.offset + match.length);
+        const replacement = String((match.replacements[0] && match.replacements[0].value) || "");
+        if (original.length < 4 || !/[a-z]/i.test(original) || /[A-Z]/.test(original)) continue;
+        if (!replacement || replacement.toLowerCase() === original.toLowerCase()) continue;
+        if (!/^[A-Za-z][A-Za-z' -]*$/.test(replacement)) continue;
+        fixed = fixed.slice(0, match.offset) + replacement + fixed.slice(match.offset + match.length);
+      }
+      return fixed;
+    } catch (_) {
+      return text;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const spellCache = new Map();
+
+  async function correctQuery(query) {
+    const original = String(query || "").trim();
+    if (!original || original.length > 160 || /:\/\//.test(original) || PROTECTED_QUERY.test(original)) {
+      return original;
+    }
+    const key = original.toLowerCase();
+    if (spellCache.has(key)) return spellCache.get(key);
+    const pending = (async () => {
+      const common = fixCommonTypos(original);
+      return languageToolFix(common);
+    })();
+    spellCache.set(key, pending);
+    if (spellCache.size > 120) spellCache.delete(spellCache.keys().next().value);
+    return pending;
+  }
+
   function go(query, tab, page) {
     const q = String(query || "").trim();
     if (!q) return;
@@ -271,8 +372,11 @@
   function render(data) {
     hideNote();
     const rows = Array.isArray(data.results) ? data.results : [];
+    const corrected = state.correctedFrom
+      ? " \u00b7 corrected from \u201c" + state.correctedFrom + "\u201d"
+      : "";
     count.textContent = rows.length
-      ? rows.length + " result" + (rows.length === 1 ? "" : "s") + " for \u201c" + state.q + "\u201d"
+      ? rows.length + " result" + (rows.length === 1 ? "" : "s") + " for \u201c" + state.q + "\u201d" + corrected
       : "No results for \u201c" + state.q + "\u201d";
     if (!rows.length) {
       results.innerHTML = "";
@@ -434,17 +538,28 @@
     }
   }
 
-  function showPage() {
+  async function showPage() {
     const onResults = state.q !== "";
     document.documentElement.dataset.page = onResults ? "results" : "home";
-    document.title = onResults ? state.q + " \u2014 Yoph Search" : "Yoph Search";
     if (!onResults) {
+      document.title = "Yoph Search";
       widgets.hidden = true;
       widgets.innerHTML = "";
       setTimeout(() => homeInput.focus(), 30);
       return;
     }
-    resultsInput.value = state.q;
+    const original = state.q;
+    const fixed = await correctQuery(original);
+    if (state.q !== original) return;
+    state.correctedFrom = fixed !== original ? original : "";
+    state.q = fixed;
+    document.title = fixed + " \u2014 Yoph Search";
+    resultsInput.value = fixed;
+    if (fixed !== original) {
+      const params = new URLSearchParams(location.search);
+      params.set("q", fixed);
+      history.replaceState(null, "", location.pathname + "?" + params.toString());
+    }
     $$("[data-tab]", tabs).forEach((button) => {
       const on = button.dataset.tab === state.tab;
       button.classList.toggle("on", on);
@@ -666,11 +781,6 @@
     return '<div class="widget">' + inner + "</div>";
   }
 
-  function copyButton(value, label) {
-    return '<button class="widget-copy" type="button" data-copy="' + esc(value) + '">'
-      + esc(label || "Copy") + "</button>";
-  }
-
   function formatMoney(value, code) {
     const symbol = CURRENCY_SYMBOLS[code] || code + " ";
     const digits = Math.abs(value) >= 100 ? 2 : 4;
@@ -721,10 +831,9 @@
     const translated = data && data.responseData && data.responseData.translatedText;
     if (!translated) throw new Error("No translation came back.");
     return widgetCard(
-      '<div class="widget-head"><span class="widget-kicker">Translate to ' + esc(request.label) + '</span>'
-      + copyButton(translated) + "</div>"
-      + '<div class="translate-source">' + esc(request.text) + "</div>"
+      '<div class="translate-source">' + esc(request.text) + "</div>"
       + '<div class="translate-result">' + esc(translated) + "</div>"
+      + '<div class="widget-note">' + esc(request.label) + "</div>"
     );
   }
 
@@ -847,8 +956,7 @@
   function calculatorWidget(request) {
     const value = formatNumber(request.result);
     return widgetCard(
-      '<div class="widget-head"><span class="widget-kicker">Calculator</span>' + copyButton(value) + "</div>"
-      + '<div class="calc-expression">' + esc(request.expression) + "</div>"
+      '<div class="calc-expression">' + esc(request.expression) + "</div>"
       + '<div class="calc-result">= ' + esc(value) + "</div>"
     );
   }
@@ -898,8 +1006,7 @@
     const one = formatNumber(convertUnit(1, request.from, request.to));
     const value = formatNumber(result) + " " + toLabel;
     return widgetCard(
-      '<div class="widget-head"><span class="widget-kicker">Convert</span>' + copyButton(value) + "</div>"
-      + '<div class="convert-row"><span class="convert-value">' + esc(formatNumber(request.amount) + " " + fromLabel)
+      '<div class="convert-row"><span class="convert-value">' + esc(formatNumber(request.amount) + " " + fromLabel)
       + '</span><span class="convert-arrow" aria-hidden="true">→</span><span class="convert-value">' + esc(value) + "</span></div>"
       + '<div class="widget-note">1 ' + esc(fromLabel) + " = " + esc(one) + " " + esc(toLabel) + "</div>"
     );
@@ -952,8 +1059,7 @@
     const rateText = "1 " + request.from + " = " + formatNumber(rate) + " " + request.to
       + (date ? " · " + new Date(date).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "");
     return widgetCard(
-      '<div class="widget-head"><span class="widget-kicker">Currency</span>' + copyButton(value) + "</div>"
-      + '<div class="money-row"><span class="money-from">' + esc(formatMoney(request.amount, request.from))
+      '<div class="money-row"><span class="money-from">' + esc(formatMoney(request.amount, request.from))
       + '</span><span class="convert-arrow" aria-hidden="true">→</span><span class="money-to">' + esc(value) + "</span></div>"
       + '<div class="widget-note">' + esc(rateText) + "</div>"
     );
@@ -1007,7 +1113,7 @@
         + " · Sunset " + esc(new Date(sunset).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })) + "</div>"
       : "";
     return widgetCard(
-      '<div class="widget-head"><span class="widget-kicker">Weather</span><span class="widget-place">' + esc(placeName || "Current location") + "</span></div>"
+      '<div class="weather-place">' + esc(placeName || "Current location") + "</div>"
       + '<div class="weather-now"><span class="weather-icon" aria-hidden="true">' + code[1] + "</span>"
       + '<span class="weather-temp">' + Math.round(now.temperature_2m) + "\u00b0</span>"
       + '<span class="weather-copy"><b>' + esc(code[0]) + "</b><span>Feels like " + Math.round(now.apparent_temperature) + "\u00b0 \u00b7 Wind " + Math.round(now.wind_speed_10m) + " km/h</span></span></div>"
@@ -1084,8 +1190,7 @@
         .formatToParts(now).find((part) => part.type === "timeZoneName").value;
     } catch (_) { offset = ""; }
     return widgetCard(
-      '<div class="widget-head"><span class="widget-kicker">Time</span>' + copyButton(clock) + "</div>"
-      + '<div class="time-place">' + esc(label) + "</div>"
+      '<div class="time-place">' + esc(label) + "</div>"
       + '<div class="time-clock">' + esc(clock) + "</div>"
       + '<div class="widget-note">' + esc(day) + (offset ? " · " + esc(offset) : "") + "</div>"
     );
@@ -1103,8 +1208,7 @@
     const date = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long", year: "numeric" }).format(now);
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
     return widgetCard(
-      '<div class="widget-head"><span class="widget-kicker">Today</span>' + copyButton(date) + "</div>"
-      + '<div class="time-clock">' + esc(day) + "</div>"
+      '<div class="time-clock">' + esc(day) + "</div>"
       + '<div class="widget-note">' + esc(date) + (zone ? " · " + esc(zone) : "") + "</div>"
     );
   }
@@ -1131,11 +1235,9 @@
     const example = definition.example
       ? '<div class="dict-example">\u201c' + esc(definition.example) + "\u201d</div>" : "";
     return widgetCard(
-      '<div class="widget-head"><span class="widget-kicker">Dictionary</span>'
-      + (meaning.partOfSpeech ? '<span class="widget-place">' + esc(meaning.partOfSpeech) + "</span>" : "") + "</div>"
-      + '<div class="dict-word">' + esc(entry.word) + (phonetic ? '<span class="dict-phonetic">' + esc(phonetic) + "</span>" : "") + "</div>"
+      '<div class="dict-word">' + esc(entry.word) + (phonetic ? '<span class="dict-phonetic">' + esc(phonetic) + "</span>" : "") + "</div>"
+      + (meaning.partOfSpeech ? '<div class="dict-kind">' + esc(meaning.partOfSpeech) + "</div>" : "")
       + '<div class="dict-def">' + esc(definition.definition) + "</div>" + example
-      + '<div class="dict-actions">' + copyButton(definition.definition) + "</div>"
     );
   }
 
@@ -1169,12 +1271,7 @@
         + '<span class="news-title">' + esc(row.title) + "</span>"
         + (meta ? '<span class="news-meta">' + esc(meta) + "</span>" : "") + "</a>";
     }).join("");
-    const place = request.query && !data.fallback ? request.query : "Top stories";
-    return widgetCard(
-      '<div class="widget-head"><span class="widget-kicker">News</span>'
-      + '<span class="widget-place">' + esc(place) + "</span></div>"
-      + '<div class="news-list">' + list + "</div>"
-    );
+    return widgetCard('<div class="news-list">' + list + "</div>");
   }
 
   /* crypto ----------------------------------------------------------------- */
@@ -1208,8 +1305,7 @@
         + Math.abs(Number(change)).toFixed(2) + "% 24h</span>"
       : "";
     return widgetCard(
-      '<div class="widget-head"><span class="widget-kicker">Crypto</span>' + copyButton(formatMoney(price, request.vs)) + "</div>"
-      + '<div class="crypto-name">' + esc(CRYPTO_NAMES[request.coin] || request.coin) + "</div>"
+      '<div class="crypto-name">' + esc(CRYPTO_NAMES[request.coin] || request.coin) + "</div>"
       + '<div class="crypto-row"><span class="crypto-price">' + esc(formatMoney(price, request.vs)) + "</span>" + changeText + "</div>"
       + '<div class="widget-note">via CoinGecko</div>'
     );
@@ -1232,10 +1328,13 @@
     if (!res.ok) throw new Error((data && data.error) || "Wikipedia did not answer.");
     const answer = data && data.answer;
     if (!answer || !answer.text) throw new Error("No summary came back.");
+    const image = answer.image
+      ? '<img class="wiki-image" src="' + esc(answer.image) + '" alt="" loading="lazy" onerror="this.remove()">'
+      : "";
     return widgetCard(
-      '<div class="widget-head"><span class="widget-kicker">Wikipedia</span>'
-      + '<span class="widget-place">' + esc(answer.title || subject) + "</span></div>"
-      + '<div class="wiki-text">' + esc(answer.text) + "</div>"
+      '<div class="wiki-layout">' + image
+      + '<div class="wiki-copy"><div class="wiki-title">' + esc(answer.title || subject) + "</div>"
+      + '<div class="wiki-text">' + esc(answer.text) + "</div></div></div>"
       + (answer.url ? '<a class="widget-link" href="' + esc(answer.url) + '" target="_blank" rel="noopener">Read on Wikipedia</a>' : "")
     );
   }
@@ -1300,16 +1399,6 @@
       widgets.innerHTML = "";
     }
   }
-
-  widgets.addEventListener("click", async (event) => {
-    const copy = event.target.closest("[data-copy]");
-    if (!copy) return;
-    try {
-      await navigator.clipboard.writeText(copy.dataset.copy);
-      copy.textContent = "Copied";
-      setTimeout(() => { copy.textContent = "Copy"; }, 1600);
-    } catch (_) { /* the clipboard can refuse */ }
-  });
 
   /* Yophuim hands over its session when someone signs in or out. Reload so the
      account icon, theme and settings come from the new account. */
