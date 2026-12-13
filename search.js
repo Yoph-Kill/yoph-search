@@ -367,6 +367,7 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
   let shownRows = -1;        // results on screen; -1 while a search is running
   let answering = false;     // an answer card is on screen, or on its way
   let shownNote = "";
+  let searchError = "";      // why the web search itself failed, if it did
 
   function paintSummary() {
     const corrected = state.correctedFrom
@@ -377,11 +378,18 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
         + " for \u201c" + state.q + "\u201d" + corrected;
       hideNote();
     } else if (answering) {
+      /* A direct answer (arithmetic, units, money, weather, a summary) stands
+         on its own: a web search that failed behind it must not turn the page
+         into an error under a correct answer. */
       count.textContent = "Answer for \u201c" + state.q + "\u201d" + corrected;
       hideNote();
     } else if (shownRows === 0) {
       count.textContent = "No results for \u201c" + state.q + "\u201d" + corrected;
       showNote(shownNote || "Nothing answered to that. Try a broader word.");
+    } else if (searchError) {
+      /* The search never finished, and no answer card arrived to explain it. */
+      count.textContent = "";
+      showNote(searchError);
     }
   }
 
@@ -529,6 +537,7 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
     results.innerHTML = "";
     shownRows = -1;
     shownNote = "";
+    searchError = "";
     count.textContent = "Searching\u2026";
     pager.hidden = true;
     try {
@@ -545,8 +554,10 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
       render(data || {});
     } catch (err) {
       shownRows = -1;
-      count.textContent = "";
-      showNote(err.message || "The search did not answer. Try again.");
+      searchError = err.message || "The search did not answer. Try again.";
+      /* paintSummary keeps a correct answer card and its "Answer for" line; it
+         only shows the error when nothing answered. */
+      paintSummary();
     } finally {
       document.body.classList.remove("busy");
     }
@@ -1397,7 +1408,7 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
     const intent = widgetRequest(query);
     if (!intent) {
       answering = false;
-      if (shownRows >= 0) paintSummary();
+      paintSummary();
       return;
     }
     answering = true;
@@ -1423,7 +1434,7 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
         answering = false;
         widgets.hidden = true;
         widgets.innerHTML = "";
-        if (shownRows >= 0) paintSummary();
+        paintSummary();
         return;
       }
       widgets.innerHTML = html;
@@ -1433,7 +1444,7 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
       answering = false;
       widgets.hidden = true;
       widgets.innerHTML = "";
-      if (shownRows >= 0) paintSummary();
+      paintSummary();
     }
   }
 
