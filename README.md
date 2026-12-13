@@ -13,7 +13,7 @@ profile unless you sign in.
 |---|---|
 | Web | Brave Search (rendered through Jina Reader), then Dogpile, then Bing |
 | Images | Openverse and Wikimedia Commons |
-| News | Google News through RSS-to-JSON, then Bing News RSS, then BBC top stories |
+| News | Answer card only: Google News through RSS-to-JSON, then Bing News RSS, then BBC top stories |
 
 The Web lens scrapes Brave's rendered web results. Brave answers datacenter
 addresses with a captcha, so the browser asks Jina Reader to render the page
@@ -43,13 +43,16 @@ Worker's image sources can also throttle; the rest still answer.
 
 ## Pages
 
-The home page is blank: a mark, the search bar and an AI mode toggle. It has no
-header or footer. Submitting a query opens the results page, where the same
-search bar sits at the top and the results are a clean list. The account is a
-small icon in the top right corner on both pages; it shows the account's
+The home page is blank: the Yophuim mark, the search bar and an AI mode toggle.
+It has no header or footer. Submitting a query opens the results page, where the
+same search bar sits at the top and the results are a clean list. The account is
+a small icon in the top right corner on both pages; it shows the account's
 picture when the account has one.
 
-Links in results open in a new tab.
+Results and their dividing lines fade in one at a time from top to bottom, 0.1
+seconds apart. If a Wikipedia article appears in the top ten, its summary card
+replaces the ordinary links to that article. The Images lens has no answer
+cards. Links in results open in a new tab.
 
 ## URL parameters
 
@@ -81,7 +84,8 @@ It understands:
 - dictionary (`define serendipity`)
 - news (`news`, `climate news`, `latest news about technology`)
 - crypto (`bitcoin price`, `eth to eur`)
-- Wikipedia summaries (`who is Ada Lovelace`)
+- Wikipedia summaries (`who is Ada Lovelace`), and any Wikipedia article in the
+  top ten web results
 
 Before searching, a small spell checker fixes common typos and asks
 LanguageTool for a single safe replacement; ambiguous suggestions and Yoph

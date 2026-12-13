@@ -203,7 +203,7 @@
     modeButton.setAttribute("aria-pressed", String(state.ai));
     modeButton.title = state.ai ? "Exit AI mode" : "Ask Yoph AI instead of searching";
     modeButton.textContent = state.ai ? "\u00d7" : "AI mode";
-    homeInput.placeholder = state.ai ? "Ask Yoph AI" : "Search the web";
+    homeInput.placeholder = state.ai ? "Ask Yoph AI" : "Search or type a web address";
     document.body.classList.toggle("ai-mode", state.ai);
   }
 
@@ -345,16 +345,16 @@
     note.textContent = "";
   }
 
-  function resultItem(row) {
-    return '<article class="result">' +
+  function resultItem(row, index) {
+    return '<article class="result" style="--i:' + index + '">' +
       '<h2 class="result-title"><a href="' + esc(row.href || row.url) + '" target="_blank" rel="noopener">' + esc(row.title || row.url) + "</a></h2>" +
       '<div class="result-url">' + esc(displayUrl(row.url)) + "</div>" +
       (row.snippet ? '<p class="result-snippet">' + esc(row.snippet) + "</p>" : "") +
       "</article>";
   }
 
-  function imageCard(row) {
-    return '<a class="image-card" href="' + esc(row.url) + '" target="_blank" rel="noopener">' +
+  function imageCard(row, index) {
+    return '<a class="image-card" style="--i:' + index + '" href="' + esc(row.url) + '" target="_blank" rel="noopener">' +
       '<img src="' + esc(row.image || row.url) + '" alt="' + esc(row.title || "image") + '" loading="lazy" onerror="this.closest(\'.image-card\').remove()">' +
       '<span class="image-title">' + esc(row.title || "Untitled") + "</span></a>";
   }
@@ -513,6 +513,39 @@
     throw new Error(failures[0] + " The backup searches did not answer either. Try again in a moment.");
   }
 
+  /* A Wikipedia article in the top ten is more useful as the summary card
+     than as one more blue link. The card is built first; if it fails, the
+     result stays where it was. */
+  function wikipediaTitle(row) {
+    let url;
+    try { url = new URL(String((row && (row.url || row.href)) || "")); } catch (_) { return ""; }
+    if (!/(^|\.)wikipedia\.org$/i.test(url.hostname)) return "";
+    if (!/^\/wiki\//.test(url.pathname)) return "";
+    try { return decodeURIComponent(url.pathname.slice(6)).replace(/_/g, " ").trim(); } catch (_) { return ""; }
+  }
+
+  function wikipediaHit(rows) {
+    for (let index = 0; index < Math.min(rows.length, 10); index += 1) {
+      const title = wikipediaTitle(rows[index]);
+      if (title) return { index, title };
+    }
+    return null;
+  }
+
+  async function promoteWikipedia(data) {
+    if (state.tab !== "web" || !Array.isArray(data.results)) return;
+    const hit = wikipediaHit(data.results);
+    if (!hit) return;
+    try {
+      const html = await wikiWidget(hit.title);
+      if (!html) return;
+      data.results = data.results.filter((row) => !wikipediaTitle(row));
+      widgetSeq += 1;
+      widgets.innerHTML = html;
+      widgets.hidden = false;
+    } catch (_) { /* leave the ordinary result in place */ }
+  }
+
   async function run() {
     document.body.classList.add("busy");
     hideNote();
@@ -529,6 +562,7 @@
         data = await res.json().catch(() => null);
         if (!res.ok) throw new Error((data && data.error) || "The search did not answer.");
       }
+      if (state.tab === "web") await promoteWikipedia(data || {});
       render(data || {});
     } catch (err) {
       count.textContent = "";
@@ -565,7 +599,13 @@
       button.classList.toggle("on", on);
       button.setAttribute("aria-selected", on ? "true" : "false");
     });
-    runWidgets(state.q);
+    if (state.tab === "web") {
+      runWidgets(state.q);
+    } else {
+      widgetSeq += 1;
+      widgets.hidden = true;
+      widgets.innerHTML = "";
+    }
     run();
   }
 
