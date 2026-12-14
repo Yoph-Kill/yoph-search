@@ -96,6 +96,10 @@ to Yoph AI in the suite (`ai.html?ask=...`) and opens the conversation there.
 A search for a direct answer shows a small card above the results. The card is
 chosen by a small intent detector, needs no account, and disappears when the
 query changes. Cards carry no title bar or copy button; the answer is the card.
+A card only appears when the query clearly asks for one, so a keyword that
+happens to sit inside a normal search ("purple rain", "temp job", "the time
+machine", "near", "link") never takes the top of the page. The weather, time
+and crypto matchers live in `intent.js`; `npm test` drives them directly.
 It understands:
 
 - arithmetic (`what is 8+8/5`, `20% of 50`, `sqrt 16`, `2^3`)

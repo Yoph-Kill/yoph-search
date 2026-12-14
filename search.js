@@ -1,5 +1,5 @@
 import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v=6";
-import { weatherRequest, timeRequest, cryptoRequest } from "./intent.js?v=1";
+import { weatherRequest, timeRequest, cryptoRequest } from "./intent.js?v=2";
 
 /* Yoph Search — the browser half.
  *

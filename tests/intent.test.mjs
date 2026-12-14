@@ -32,6 +32,25 @@ test("weather: a condition word with time or question form answers for here", ()
   assert.deepEqual(weatherRequest("how hot is it"), { place: "" });
 });
 
+test("weather: a title is not a forecast even with a place preposition", () => {
+  assert.equal(weatherRequest("the wind in the willows"), null);
+  assert.equal(weatherRequest("sunny in philadelphia"), null);
+  assert.equal(weatherRequest("hot in cleveland"), null);
+  assert.equal(weatherRequest("cloudy with a chance of meatballs"), null);
+});
+
+test("weather: a forecast phrase in front of a place still answers", () => {
+  assert.deepEqual(weatherRequest("rain in london"), { place: "london" });
+  assert.deepEqual(weatherRequest("snow in denver"), { place: "denver" });
+  assert.deepEqual(weatherRequest("wind in chicago"), { place: "chicago" });
+});
+
+test("weather: a question about here answers for here", () => {
+  assert.deepEqual(weatherRequest("weather near me"), { place: "" });
+  assert.deepEqual(weatherRequest("weather in my area"), { place: "" });
+  assert.deepEqual(weatherRequest("is it cold outside"), { place: "" });
+});
+
 /* time ------------------------------------------------------------------- */
 test("time: a word inside a title is not a time request", () => {
   assert.equal(timeRequest("the time machine"), null);
@@ -50,6 +69,11 @@ test("time: clear time queries still answer", () => {
   assert.deepEqual(timeRequest("the time"), { place: "" });
 });
 
+test("time: a trailing time word is not part of the place", () => {
+  assert.deepEqual(timeRequest("time in tokyo now"), { place: "tokyo" });
+  assert.deepEqual(timeRequest("what time is it in tokyo right now"), { place: "tokyo" });
+});
+
 /* crypto ----------------------------------------------------------------- */
 test("crypto: an ordinary word is not a coin request", () => {
   assert.equal(cryptoRequest("near"), null);
@@ -65,4 +89,14 @@ test("crypto: clear price queries still answer", () => {
   assert.deepEqual(cryptoRequest("btc to eur"), { coin: "bitcoin", vs: "EUR" });
   assert.deepEqual(cryptoRequest("price of ethereum"), { coin: "ethereum", vs: "USD" });
   assert.deepEqual(cryptoRequest("ethereum price in gbp"), { coin: "ethereum", vs: "GBP" });
+});
+
+test("crypto: the word after to or in must be money", () => {
+  assert.equal(cryptoRequest("link in bio"), null);
+  assert.equal(cryptoRequest("dot in css"), null);
+  assert.equal(cryptoRequest("near to you"), null);
+});
+
+test("crypto: a pair without a joining word answers", () => {
+  assert.deepEqual(cryptoRequest("btc usd"), { coin: "bitcoin", vs: "USD" });
 });

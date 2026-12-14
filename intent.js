@@ -23,6 +23,12 @@ const WEATHER_QUESTION = /\b(?:will|is|are|does|do)\s+(?:it|there|we|i)\b|\b(?:g
 const WEATHER_STRIP = /\b(weather|forecast|temperature|temperatures|temp|temps|humidity|precipitation|rain|raining|rains|snow|snowing|snows|drizzle|shower|showers)\b/gi;
 const WEATHER_TIME_STRIP = /\b(today|tomorrow|tonight|this week|this weekend|this morning|this afternoon|this evening|right now|currently|now|please|outside)\b/gi;
 const NOT_A_PLACE = /^(?:here|there|it|this|that|these|those|my|your|his|her|our|their|rain|raining|sun|sunshine|wind|snow|weather|forecast|temperature|morning|afternoon|evening|night|tonight|weekend|week|world|end|beginning|meantime|future|past|today|tomorrow)$/i;
+const SELF_PLACE = /^(?:me|here|there|it|outside|local|locally|home|my (?:location|area|city|town|place|time|country)|the (?:area|city|town|country)|around here)$/i;
+
+/* A bare "<word> in <place>" phrase is a forecast only for a weather noun or a
+   sky condition, and only when it leads the query: "rain in london" answers,
+   while "sunny in philadelphia" and "the wind in the willows" are titles. */
+const WEATHER_FRONT = /^(?:rain|rains|raining|rainy|snow|snows|snowing|snowy|sleet|hail|hailing|storm|storms|stormy|thunder|thunderstorm|showers?|drizzle|drizzling|fog|foggy|wind|windy|cloudy|overcast|humid|humidity|temp|temps|temperature|temperatures|forecast)\b/i;
 
 function weatherPlace(query) {
   const text = String(query || "")
@@ -39,7 +45,11 @@ function weatherPlace(query) {
     .replace(/^\s*(?:(?:in|for|at|of|near)\s+|the\s+)+/i, " ")
     .replace(/[?!.]+$/, "")
     .replace(/\s+/g, " ").trim();
-  if (/^(?:in|on|at|for|of|to|near|the|a|an|is|it|be|here|there|and|or)$/i.test(cleaned)) cleaned = "";
+  /* "weather near me" and "is it cold outside" ask for where the person is,
+     not for a place called Me or Cold. */
+  if (SELF_PLACE.test(cleaned)) cleaned = "";
+  else if (!afterPreposition && WEATHER_CONDITION.test(cleaned)) cleaned = "";
+  else if (/^(?:in|on|at|for|of|to|near|the|a|an|is|it|be|here|there|and|or)$/i.test(cleaned)) cleaned = "";
   return cleaned.slice(0, 60);
 }
 
@@ -49,7 +59,7 @@ function weatherContext(text) {
   const place = text.match(/\b(?:in|at|for|near)\s+(?:the\s+)?([a-z][\w'.-]*)/i);
   if (place) {
     const word = place[1].toLowerCase();
-    if (!WEATHER_CONDITION.test(word) && !NOT_A_PLACE.test(word)) return true;
+    if (!WEATHER_CONDITION.test(word) && !NOT_A_PLACE.test(word)) return WEATHER_FRONT.test(text);
   }
   return false;
 }
@@ -72,7 +82,11 @@ export function timeRequest(query) {
   if (!/\btime\b/i.test(text)) return null;
   const placeMatch = text.match(/^(?:what(?:'s| is)?\s+)?(?:the\s+)?(?:current\s+|local\s+|exact\s+)?time\s+(?:is\s+it\s+)?(?:right\s+now\s+)?(?:in|at)\s+(.+)$/i);
   if (placeMatch) {
-    const place = placeMatch[1].trim();
+    const place = placeMatch[1]
+      .replace(/\b(?:right\s+now|now|today|tonight|currently|please|exactly)\b/gi, " ")
+      .replace(/\s+/g, " ").trim();
+    if (!place) return { place: "" };
+    if (!/^[a-z\u00c0-\u024f' .-]+$/i.test(place)) return null;
     return { place: place.slice(0, 60) };
   }
   if (/^(?:what(?:'s| is)?\s+)?(?:the\s+)?(?:current\s+|local\s+|exact\s+)?time(?:\s+(?:is\s+it|now|right\s+now|today|here|locally))?$/i.test(text)) {
@@ -124,12 +138,19 @@ export function cryptoRequest(query) {
     match = text.match(/^([a-z0-9]+)\s+(?:to|in)\s+([a-z]{3})$/i);
     if (match) explicit = true;
   }
+  /* "btc usd" is a pair even without a joining word. */
+  if (!match) {
+    match = text.match(/^([a-z0-9]+)\s+([a-z]{3})$/i);
+    if (match) explicit = true;
+  }
   if (!match) match = text.match(/^([a-z0-9]+)$/i);
   if (!match) return null;
   const key = match[1].trim().toLowerCase();
   const coin = CRYPTO[key];
   if (!coin) return null;
   if (!explicit && !CRYPTO_BARE.has(key)) return null;
-  const vs = match[2] && FIAT.has(match[2].toUpperCase()) ? match[2].toUpperCase() : "USD";
-  return { coin, vs };
+  /* "link in bio" and "dot in css" are not pairs: the quote must be money. */
+  const quote = match[2] ? String(match[2]).toUpperCase() : "";
+  if (quote && !FIAT.has(quote)) return null;
+  return { coin, vs: quote || "USD" };
 }
