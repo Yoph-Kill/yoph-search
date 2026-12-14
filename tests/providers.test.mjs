@@ -93,3 +93,20 @@ test("a query word does not match inside a longer word", () => {
   assert.equal(ranked[0].url, "https://en.wikipedia.org/wiki/History_of_Rome");
   assert.ok(!ranked.some((row) => /Chrome browsing history/.test(row.title)));
 });
+
+test("broad query words keep their close variants", () => {
+  const bus = rankWebResults([
+    { title: "Sandusky Transit System", url: "https://www.cityofsandusky.com/transit", snippet: "" },
+  ], "bus");
+  assert.equal(bus.length, 1);
+
+  const dancing = rankWebResults([
+    { title: "Dance - Wikipedia", url: "https://en.wikipedia.org/wiki/Dance", snippet: "Dance is an art form." },
+  ], "dancing");
+  assert.equal(dancing.length, 1);
+
+  const classes = rankWebResults([
+    { title: "Dance School in Longmont", url: "https://example.com/dance-school", snippet: "Lessons for adults." },
+  ], "dancing classes");
+  assert.equal(classes.length, 1);
+});

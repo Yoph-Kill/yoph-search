@@ -602,7 +602,7 @@ function ddgLens(query, page = 1) {
   });
 }
 
-async function collectLenses(lenses, query, page, budget) {
+async function collectLenses(lenses, query, page, budget, waitAll = false) {
   const collected = [];
   const failures = [];
   let settled = 0;
@@ -613,8 +613,8 @@ async function collectLenses(lenses, query, page, budget) {
       const data = await lens(query, page);
       if (data && Array.isArray(data.results) && data.results.length) {
         collected.push({ lens, data });
-        if (collected.length === 1) setTimeout(finish, 900);
-        if (collected.length >= 2) finish();
+        if (!waitAll && collected.length === 1) setTimeout(finish, 900);
+        if (!waitAll && collected.length >= 2) finish();
       } else {
         failures.push((lens.name || "A search engine") + " returned no results.");
       }
@@ -828,16 +828,49 @@ async function webLens(query, page) {
       } catch (_) { /* keep the first answers */ }
     }
   }
-  if (!results.length) {
-    try {
-      const wiki = await wikiLens(asked, page);
-      if (wiki.results.length) {
+
+  /* A broad query can be answered by only one engine, and that engine may
+     return fewer than a full page. Ask the engines that did not win the race
+     before falling back to Wikipedia, so the page still fills ten rows. */
+  let extra = [];
+  if (results.length < 10) {
+    const used = new Set(collected.map(({ lens }) => lens));
+    const more = [bingRssLens, yahooLens, googleLens, ddgLens, bingLens, marginaliaLens]
+      .filter((lens) => !used.has(lens));
+    if (more.length) {
+      const backfill = await collectLenses(more, asked, page, 2500, true);
+      failures.push(...backfill.failures);
+      extra = backfill.collected;
+      for (const { data } of extra) rows.push(...data.results);
+      results = rankWebResults(rows, query);
+    }
+  }
+  if (results.length < 10) {
+    for (const wikiPage of [page, page + 1]) {
+      try {
+        const wiki = await wikiLens(asked, wikiPage);
+        if (!wiki.results.length) continue;
         rows = rows.concat(wiki.results);
         results = rankWebResults(rows, query);
-      }
-    } catch (_) { /* no answer left */ }
+        if (wiki.more) extra.push({ data: wiki });
+        if (results.length >= 10) break;
+      } catch (_) { /* no answer left */ }
+    }
   }
-  const more = collected.some(({ data }) => data.more) && results.length >= 10;
+  /* Last resort: keep the engine rows the strict ranker dropped, so a thin
+     answer does not become "No results". */
+  if (results.length < 10) {
+    const seen = new Set(results.map((row) => cleanUrl(row.url || row.href || "")));
+    for (const row of rankResults(rows, query)) {
+      const url = cleanUrl(row.url || row.href || "");
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      results.push(row);
+      if (results.length >= 24) break;
+    }
+  }
+  const more = (collected.some(({ data }) => data.more) || extra.some(({ data }) => data.more))
+    && results.length >= 10;
   return { results, more };
 
 }
@@ -957,7 +990,7 @@ async function search(req, env, ctx, url) {
 
   const cacheable = tab !== "ask";
   const cacheKey = cacheable
-    ? new Request("https://yoph-search-cache.internal/v18/" + tab + "/" + page + "/" + encodeURIComponent(query.toLowerCase()), { method: "GET" })
+    ? new Request("https://yoph-search-cache.internal/v20/" + tab + "/" + page + "/" + encodeURIComponent(query.toLowerCase()), { method: "GET" })
     : null;
   if (cacheKey) {
     const hit = await caches.default.match(cacheKey);

@@ -523,10 +523,14 @@ import { weatherRequest, timeRequest, cryptoRequest } from "./intent.js?v=2";
     if (widgetRequest(state.q)) return;
     const hit = wikipediaHit(data.results);
     if (!hit) return;
+    const remaining = data.results.filter((row) => !wikipediaTitle(row));
+    /* Keep ten rows on the page. A summary card is a bonus, not a reason to
+       turn a full result list into nine links. */
+    if (remaining.length < 10) return;
     try {
       const html = await wikiWidget(hit.title);
       if (!html) return;
-      data.results = data.results.filter((row) => !wikipediaTitle(row));
+      data.results = remaining;
       widgetSeq += 1;
       widgets.innerHTML = html;
       widgets.hidden = false;

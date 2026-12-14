@@ -161,6 +161,11 @@ const SYNONYMS = {
   cheap: ["cheap", "cheapest", "budget", "affordable"],
   recipe: ["recipe", "recipes"],
   weather: ["weather", "forecast", "temperature"],
+  dance: ["dance", "dances", "dancing"],
+  dancing: ["dancing", "dance", "dances", "dancin"],
+  bus: ["bus", "buses", "transit", "transport", "transportation", "coach"],
+  class: ["class", "classes", "lesson", "lessons", "course", "courses"],
+  classes: ["classes", "class", "lesson", "lessons", "course", "courses"],
 };
 
 function escapeRe(value) {
