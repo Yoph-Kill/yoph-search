@@ -2,16 +2,18 @@
  *
  * One backend for the static page. It does three things:
  *   1. answers the web lens by merging several scrapes — Bing's HTML page and
- *      RSS feed, Wikipedia's own search and Marginalia — and falls back to
- *      Brave (through Jina) and Dogpile when that page is thin, then ranks the
- *      merged list with reference sites such as Wikipedia lifted; keeps
- *      Openverse/Commons for images and the Wikipedia summary when it has one,
+ *      RSS feed, Yahoo US and Japan, Google, DuckDuckGo, Wikipedia and
+ *      Marginalia — and falls back to Brave (through Jina) and Dogpile when
+ *      that page is thin, then ranks the merged list with reference sites
+ *      such as Wikipedia lifted; keeps Openverse/Commons for images and the
+ *      Wikipedia summary when it has one,
  *   2. checks a Yoph account token against the existing Yoph Cloud Worker,
  *   3. keeps a small search history for signed-in people in D1.
  *
  * No provider here needs a key. Bing and Wikipedia are the reliable sources
- * from Cloudflare's network; Brave and Dogpile are best-effort. If every web
- * source is blocked, the reply says so and the page shows the reason.
+ * from Cloudflare's network; Yahoo, Google and DuckDuckGo are best-effort;
+ * Brave and Dogpile are the last fallbacks. If every web source is blocked,
+ * the reply says so and the page shows the reason.
  */
 
 import { bingTarget, cleanUrl, focusQuery, hostOf, inspectQuery, isThin, providerQuery, rankResults, rankWebResults } from "../../ranking.js";
@@ -373,26 +375,9 @@ async function marginaliaLens(query, page = 1) {
   });
   if (!res.ok) throw httpError(502, "Marginalia answered " + res.status + ".");
   const html = (await res.text()).slice(0, 1200000);
-  const rows = [];
-  const seen = new Set();
-  const blocks = /<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>\s*<\/h2>([\s\S]{0,2000}?)(?=<h2[^>]*>\s*<a|<\/main>|$)/gi;
-  let match;
-  while ((match = blocks.exec(html)) && rows.length < 20) {
-    const url = match[1].replace(/&amp;/g, "&");
-    if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
-    seen.add(url);
-    const title = strip(match[2]);
-    if (!title) continue;
-    const para = match[3].match(/<p[^>]*>([\s\S]*?)<\/p>/i);
-    rows.push({
-      title,
-      url,
-      snippet: clip(para ? strip(para[1]) : "", 300),
-      source: "Marginalia",
-    });
-  }
+  const rows = parseMarginalia(html);
   if (!rows.length) throw httpError(502, "Marginalia returned no usable web results.");
-  return { results: rows, more: false };
+  return { results: rows.map((row) => ({ ...row, source: "Marginalia" })), more: false };
 }
 
 /* Wikipedia as a web source. Its own search ranks the article that matches the
@@ -406,9 +391,250 @@ async function wikipediaWeb(query, page = 1) {
   };
 }
 
+/* ---------------------------------------------------------- web providers */
+
+function absoluteUrl(href, base) {
+  const link = String(href == null ? "" : href).replace(/&amp;/g, "&").trim();
+  try { return new URL(link, base).toString(); } catch (_) { return ""; }
+}
+
+function googleTarget(href) {
+  const link = String(href == null ? "" : href).replace(/&amp;/g, "&").trim();
+  if (!link) return "";
+  if (/^\/url\?/i.test(link)) {
+    try { return new URL("https://www.google.com" + link).searchParams.get("q") || ""; } catch (_) { return ""; }
+  }
+  if (/^https?:\/\/(?:www\.)?google\.[^/]+\/url\?/i.test(link)) {
+    try { return new URL(link).searchParams.get("q") || ""; } catch (_) { return ""; }
+  }
+  return /^https?:\/\//i.test(link) && !/^https?:\/\/(?:www\.)?google\./i.test(link) ? link : "";
+}
+
+function yahooTarget(href) {
+  const link = String(href == null ? "" : href).replace(/&amp;/g, "&").trim();
+  if (!/^https?:\/\//i.test(link)) return "";
+  if (/r\.search\.yahoo\.com\/_ylt=/i.test(link)) {
+    const match = link.match(/\/RU=([^/]+)\//);
+    if (match) { try { return decodeURIComponent(match[1]); } catch (_) { return ""; } }
+  }
+  return /search\.yahoo\./i.test(link) ? "" : link;
+}
+
+function duckTarget(href) {
+  const link = String(href == null ? "" : href).replace(/&amp;/g, "&").trim();
+  if (!link) return "";
+  if (/duckduckgo\.com\/l\//i.test(link)) {
+    try { return new URL(link, "https://duckduckgo.com").searchParams.get("uddg") || ""; } catch (_) { return ""; }
+  }
+  return /^https?:\/\//i.test(link) && !/duckduckgo\.com/i.test(link) ? link : "";
+}
+
+export function parseGoogle(html) {
+  const rows = [];
+  const seen = new Set();
+  const linkRe = /<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+  let match;
+  while ((match = linkRe.exec(html)) && rows.length < 24) {
+    const url = googleTarget(match[1]);
+    if (!url || seen.has(url)) continue;
+    const heading = match[2].match(/<h3[^>]*>([\s\S]*?)<\/h3>/i);
+    if (!heading) continue;
+    const title = strip(heading[1]);
+    if (!title) continue;
+    seen.add(url);
+    const after = html.slice(match.index + match[0].length, match.index + match[0].length + 2200);
+    const snip = after.match(/<div[^>]+class="[^"]*(?:VwiC3b|aCOpRe|IsZvec|s3v9rd|lyLwlc)[^"]*"[^>]*>([\s\S]*?)<\/div>/i)
+      || after.match(/<span[^>]+class="[^"]*(?:aCOpRe|VwiC3b)[^"]*"[^>]*>([\s\S]*?)<\/span>/i);
+    rows.push({ title, url, snippet: clip(strip(snip ? snip[1] : ""), 320), source: hostOf(url) });
+  }
+  return rows;
+}
+
+export function parseYahooCom(html) {
+  const rows = [];
+  const seen = new Set();
+  const blockRe = /<div[^>]+class="[^"]*\balgo\b[^"]*"[^>]*>([\s\S]*?)(?=<div[^>]+class="[^"]*\balgo\b|<\/ol>|<\/body>|$)/gi;
+  let block;
+  while ((block = blockRe.exec(html)) && rows.length < 24) {
+    const body = block[1];
+    const head = body.match(/<h3[^>]*>[\s\S]*?<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i)
+      || body.match(/<a[^>]+href="([^"]+)"[^>]*>[\s\S]*?<h3[^>]*>([\s\S]*?)<\/h3>/i);
+    if (!head) continue;
+    const url = yahooTarget(head[1]);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    const snip = body.match(/<div[^>]+class="[^"]*(?:compText|aAbs)[^"]*"[^>]*>[\s\S]*?<p[^>]*>([\s\S]*?)<\/p>/i)
+      || body.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
+    rows.push({ title: strip(head[2]) || hostOf(url) || url, url, snippet: clip(strip(snip ? snip[1] : ""), 320), source: hostOf(url) });
+  }
+  if (!rows.length) {
+    const fallback = /<h3[^>]*>[\s\S]*?<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?<\/h3>/gi;
+    let match;
+    while ((match = fallback.exec(html)) && rows.length < 24) {
+      const url = yahooTarget(match[1]);
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      rows.push({ title: strip(match[2]) || hostOf(url), url, snippet: "", source: hostOf(url) });
+    }
+  }
+  return rows;
+}
+
+export function parseYahooJp(html) {
+  const rows = [];
+  const seen = new Set();
+  const blockRe = /<div[^>]+class="[^"]*\bAlgo\b[^"]*"[^>]*>([\s\S]*?)(?=<div[^>]+class="[^"]*\bAlgo\b|<\/body>|$)/gi;
+  let block;
+  while ((block = blockRe.exec(html)) && rows.length < 24) {
+    const body = block[1];
+    if (/Algo-ad|sw-Card--ad|class="[^"]*\bAd\b/i.test(body.slice(0, 500))) continue;
+    const head = body.match(/<a[^>]+href="([^"]+)"[^>]*class="[^"]*sw-Card__titleInner[^"]*"[^>]*>([\s\S]*?)<\/a>/i)
+      || body.match(/<a[^>]+class="[^"]*sw-Card__titleInner[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+    if (!head) continue;
+    const url = absoluteUrl(head[1], "https://search.yahoo.co.jp/");
+    if (!/^https?:\/\//i.test(url) || /(?:^|\.)yahoo\.co\.jp$/i.test(hostOf(url)) || seen.has(url)) continue;
+    seen.add(url);
+    const title = body.match(/<h3[^>]*>([\s\S]*?)<\/h3>/i);
+    const snip = body.match(/<p[^>]+class="[^"]*(?:summary|description)[^"]*"[^>]*>([\s\S]*?)<\/p>/i)
+      || body.match(/<div[^>]+class="[^"]*(?:summary|description)[^"]*"[^>]*>([\s\S]*?)<\/div>/i)
+      || body.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
+    rows.push({ title: strip(title ? title[1] : head[2]) || hostOf(url), url, snippet: clip(strip(snip ? snip[1] : ""), 320), source: hostOf(url) });
+  }
+  return rows;
+}
+
+export function parseDdg(html) {
+  const rows = [];
+  const seen = new Set();
+  const linkRe = /<a[^>]+class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+  let match;
+  while ((match = linkRe.exec(html)) && rows.length < 24) {
+    const url = duckTarget(match[1]);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    const after = html.slice(match.index, match.index + 1800);
+    const snip = after.match(/class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div)>/i);
+    rows.push({ title: strip(match[2]) || hostOf(url), url, snippet: clip(strip(snip ? snip[1] : ""), 320), source: hostOf(url) });
+  }
+  return rows;
+}
+
+export function parseMarginalia(html) {
+  const rows = [];
+  const seen = new Set();
+  const blockRe = /<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>\s*<\/h2>([\s\S]*?)(?=<h2|$)/gi;
+  let block;
+  while ((block = blockRe.exec(html)) && rows.length < 12) {
+    const url = absoluteUrl(block[1], "https://search.marginalia.nu/");
+    if (!/^https?:\/\//i.test(url) || /(?:^|\.)marginalia\.nu$/i.test(hostOf(url)) || seen.has(url)) continue;
+    seen.add(url);
+    const snip = block[3].match(/<p[^>]*>([\s\S]*?)<\/p>/i);
+    rows.push({ title: strip(block[2]) || hostOf(url), url, snippet: clip(strip(snip ? snip[1] : ""), 320), source: hostOf(url) });
+  }
+  return rows;
+}
+
+function googleLens(query, page = 1) {
+  const target = "https://www.google.com/search?q=" + encodeURIComponent(query)
+    + "&num=10&hl=en&gl=us&pws=0&start=" + ((page - 1) * 10);
+  return get(target, {
+    headers: {
+      "User-Agent": BROWSER_UA,
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "en-US,en;q=0.9",
+      Referer: "https://www.google.com/",
+      "Cache-Control": "no-cache",
+    },
+    timeout: 10000,
+  }).then(async (res) => {
+    if (!res.ok) throw httpError(502, "Google answered " + res.status + ".");
+    const html = (await res.text()).slice(0, 1500000);
+    if (/enablejs|unusual traffic|sorry\/index/i.test(html) && !/\/url\?q=/.test(html)) {
+      throw httpError(502, "Google asked for JavaScript.");
+    }
+    const rows = parseGoogle(html);
+    if (!rows.length) throw httpError(502, "Google returned no usable web results.");
+    return { results: rows, more: rows.length >= 10 };
+  });
+}
+
+function yahooLens(query, page = 1) {
+  const start = (page - 1) * 10 + 1;
+  const headers = {
+    "User-Agent": BROWSER_UA,
+    Accept: "text/html,application/xhtml+xml",
+    "Accept-Language": "en-US,en;q=0.9",
+  };
+  const us = get("https://search.yahoo.com/search?p=" + encodeURIComponent(query) + "&b=" + start + "&pz=10&ei=UTF-8", { headers, timeout: 8000 })
+    .then(async (res) => {
+      if (!res.ok) throw httpError(502, "Yahoo answered " + res.status + ".");
+      const rows = parseYahooCom((await res.text()).slice(0, 1500000));
+      if (!rows.length) throw httpError(502, "Yahoo returned no usable web results.");
+      return { results: rows, more: rows.length >= 10 };
+    });
+  const jp = get("https://search.yahoo.co.jp/search?p=" + encodeURIComponent(query) + "&b=" + start + "&ei=UTF-8", { headers, timeout: 10000 })
+    .then(async (res) => {
+      if (!res.ok) throw httpError(502, "Yahoo Japan answered " + res.status + ".");
+      const rows = parseYahooJp((await res.text()).slice(0, 1500000));
+      if (!rows.length) throw httpError(502, "Yahoo Japan returned no usable web results.");
+      return { results: rows, more: rows.length >= 10 };
+    });
+  return Promise.any([us, jp]).catch(() => { throw httpError(502, "Yahoo and Yahoo Japan did not answer."); });
+}
+
+function ddgLens(query, page = 1) {
+  const offset = (page - 1) * 10;
+  const target = "https://html.duckduckgo.com/html/?q=" + encodeURIComponent(query) + (offset ? "&s=" + offset : "");
+  return get(target, {
+    headers: {
+      "User-Agent": BROWSER_UA,
+      Accept: "text/html,application/xhtml+xml",
+      "Accept-Language": "en-US,en;q=0.9",
+    },
+    timeout: 10000,
+  }).then(async (res) => {
+    if (!res.ok) throw httpError(502, "DuckDuckGo answered " + res.status + ".");
+    const html = (await res.text()).slice(0, 1200000);
+    if (!/result__a/i.test(html)) throw httpError(502, "DuckDuckGo asked for a browser.");
+    const rows = parseDdg(html);
+    if (!rows.length) throw httpError(502, "DuckDuckGo returned no usable web results.");
+    return { results: rows, more: rows.length >= 10 };
+  });
+}
+
+async function collectLenses(lenses, query, page, budget) {
+  const collected = [];
+  const failures = [];
+  let settled = 0;
+  let finish;
+  const enough = new Promise((resolve) => { finish = resolve; });
+  lenses.forEach(async (lens) => {
+    try {
+      const data = await lens(query, page);
+      if (data && Array.isArray(data.results) && data.results.length) {
+        collected.push({ lens, data });
+        if (collected.length === 1) setTimeout(finish, 900);
+        if (collected.length >= 2) finish();
+      } else {
+        failures.push((lens.name || "A search engine") + " returned no results.");
+      }
+    } catch (err) {
+      failures.push(String((err && err.message) || "A search engine failed."));
+    } finally {
+      settled += 1;
+      if (settled === lenses.length) finish();
+    }
+  });
+  let timer;
+  const deadline = new Promise((resolve) => { timer = setTimeout(resolve, budget); });
+  await Promise.race([enough, deadline]);
+  clearTimeout(timer);
+  return { collected, failures };
+}
+
 /* News arrives as RSS. Google News covers a query and Bing is the fallback;
    the BBC feed answers a bare "news" when both are blocked. */
-function rssRows(xml, limit = 12) {
+export function rssRows(xml, limit = 12) {
   const rows = [];
   const seen = new Set();
   for (const block of String(xml || "").match(/<item[\s\S]*?<\/item>/gi) || []) {
@@ -503,60 +729,117 @@ async function mdnLens(query) {
   })).filter((row) => /^https:\/\/developer\.mozilla\.org\//.test(row.url));
 }
 
-/* The web lens merges several independent scrapes before ranking. Bing's HTML
-   and RSS feeds, Wikipedia's own search and Marginalia answer in parallel; if
-   that page is thin it also asks Brave (through Jina) and Dogpile, and a coding
-   query always adds MDN docs. The merged list is ranked with rankWebResults,
-   which drops rows that match no query word and lifts reference sites. */
+async function mdnFastLens(query) {
+  const rows = await mdnLens(query);
+  if (!rows.length) throw httpError(502, "MDN returned no usable web results.");
+  return { results: rows, more: false };
+}
+
+const WEATHER_WORDS = /\b(?:weather|forecast|temperature|temperatures|rain|snow|sunny|cloudy|wind|humidity|today|tomorrow|tonight|this week|weekend)\b/gi;
+
+export function weatherQuery(query) {
+  const text = String(query || "");
+  if (!text.match(WEATHER_WORDS)) return "";
+  const place = text
+    .replace(WEATHER_WORDS, " ")
+    .replace(/\b(?:19|20)\d{2}\b/g, " ")
+    .replace(/^\s*in\s+/i, "")
+    .replace(/\s+in\s*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return place ? "weather " + place : "";
+}
+
+/* The web lens asks several independent engines at once. Bing RSS, Yahoo
+   (US and Japan) and Google are the fast set; if they all fail, Dogpile,
+   Marginalia, Wikipedia and the old Brave proxy are tried in turn. */
 async function webLens(query, page) {
-  const asked = providerQuery(query);
   const failures = [];
-  const rows = [];
-  let more = false;
-
-  const settle = (results) => {
-    for (const result of results) {
-      if (result.status === "fulfilled" && result.value && Array.isArray(result.value.results)) {
-        rows.push(...result.value.results);
-        if (result.value.more) more = true;
-      } else if (result.status === "rejected") {
-        failures.push(String((result.reason && result.reason.message) || "did not answer")
-          .replace(/\s*Try again in a moment\.?$/i, ""));
-      }
-    }
-  };
-
-  /* A reference article only helps a multi-word topic query. For "near me",
-     shopping and weather queries the business or forecast pages are the answer,
-     and for a single word Bing already finds the article. */
   const profile = inspectQuery(query);
+  const weather = weatherQuery(query);
+  const asked = profile.intents.has("weather") && weather ? weather : query;
   const wantsWikipedia = profile.meaningful.length >= 2
     && !profile.intents.has("local")
     && !profile.intents.has("shopping")
-    && !profile.intents.has("weather");
+    && !profile.intents.has("weather")
+    && !profile.intents.has("coding");
+  const fast = page === 1
+    ? [bingRssLens, yahooLens, googleLens, ddgLens, bingLens].concat(
+      wantsWikipedia ? [wikipediaWeb] : [],
+      MDN_QUERY.test(query) ? [mdnFastLens] : [],
+    )
+    : [yahooLens, googleLens, ddgLens];
+  const first = await collectLenses(fast, asked, page, 5000);
+  failures.push(...first.failures);
+  let collected = first.collected;
 
-  const tasks = [bingLens(asked, page), bingRssLens(asked, page), marginaliaLens(asked, page)];
-  if (wantsWikipedia) tasks.push(wikipediaWeb(asked, page));
-  if (MDN_QUERY.test(query)) tasks.push(mdnLens(query).then((results) => ({ results })));
-  settle(await Promise.allSettled(tasks));
-
-  if (rows.length < 5) {
-    settle(await Promise.allSettled([braveLens(asked, page), dogpileLens(asked, page)]));
-  }
-
-  if (isThin(rows, query)) {
-    const focus = focusQuery(query);
-    if (focus && focus !== asked) {
-      settle(await Promise.allSettled([bingLens(focus, page), bingRssLens(focus, page)]));
+  if (!collected.length) {
+    const slow = page === 1
+      ? [dogpileLens, marginaliaLens, wikiLens, braveLens]
+      : [braveLens];
+    for (const lens of slow) {
+      try {
+        const data = await lens(asked, page);
+        if (data && Array.isArray(data.results) && data.results.length) {
+          collected = [{ lens, data }];
+          break;
+        }
+      } catch (err) {
+        failures.push(String((err && err.message) || "A backup search engine failed."));
+      }
     }
   }
 
-  if (!rows.length) {
-    throw httpError(502, (failures[0] || "The search engines did not answer") + " The backup lenses did not answer either.");
+  if (!collected.length) {
+    throw httpError(502, (failures[0] || "No search engine answered.") + " All search engines failed.");
   }
 
-  const results = rankWebResults(rows, query);
-  return { results, more: Boolean(more && results.length >= 10) };
+  let rows = [];
+  for (const { data } of collected) rows.push(...data.results);
+
+  if (page === 1 && !profile.intents.has("weather") && isThin(rows, query)) {
+    const focus = focusQuery(query);
+    if (focus && focus !== asked) {
+      try {
+        const second = await bingLens(focus, page);
+        if (second.results.length) rows = rows.concat(second.results);
+      } catch (_) { /* keep the first answers */ }
+    }
+    if (MDN_QUERY.test(query)) {
+      try {
+        const docs = await mdnLens(query);
+        if (docs.length) rows = docs.concat(rows);
+      } catch (_) { /* keep the engine answers */ }
+    }
+  }
+
+  let results = rankWebResults(rows, query);
+  if (results.length < 3) {
+    const rewrites = [...new Set([providerQuery(query), weatherQuery(query)])]
+      .filter((rewrite) => rewrite && rewrite !== asked);
+    for (const rewrite of rewrites) {
+      try {
+        const alt = await bingRssLens(rewrite, page);
+        if (alt.results.length) {
+          rows = rows.concat(alt.results);
+          results = rankWebResults(rows, query);
+          if (results.length >= 3) break;
+        }
+      } catch (_) { /* keep the first answers */ }
+    }
+  }
+  if (!results.length) {
+    try {
+      const wiki = await wikiLens(asked, page);
+      if (wiki.results.length) {
+        rows = rows.concat(wiki.results);
+        results = rankWebResults(rows, query);
+      }
+    } catch (_) { /* no answer left */ }
+  }
+  const more = collected.some(({ data }) => data.more) && results.length >= 10;
+  return { results, more };
+
 }
 
 async function imageLens(query, page) {
@@ -674,7 +957,7 @@ async function search(req, env, ctx, url) {
 
   const cacheable = tab !== "ask";
   const cacheKey = cacheable
-    ? new Request("https://yoph-search-cache.internal/v15/" + tab + "/" + page + "/" + encodeURIComponent(query.toLowerCase()), { method: "GET" })
+    ? new Request("https://yoph-search-cache.internal/v18/" + tab + "/" + page + "/" + encodeURIComponent(query.toLowerCase()), { method: "GET" })
     : null;
   if (cacheKey) {
     const hit = await caches.default.match(cacheKey);

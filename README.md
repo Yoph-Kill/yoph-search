@@ -1,9 +1,8 @@
 # Yoph Search
 
 A small, free search engine for the open web. The page is static on GitHub
-Pages; it scrapes Brave Search for the web, falls back to a Cloudflare Worker
-that merges Bing with the other server-side lenses, and answers the image lens
-from the same Worker. It keeps no profile unless you sign in.
+Pages; it asks a Cloudflare Worker for web results, and the Worker merges
+several server-side lenses. It keeps no profile unless you sign in.
 
 **Live:** <https://yoph-kill.github.io/yoph-search/>
 
@@ -11,34 +10,34 @@ from the same Worker. It keeps no profile unless you sign in.
 
 | Lens | Sources |
 |---|---|
-| Web | Brave Search (rendered through Jina Reader), then the Worker's merged web lens |
+| Web | Worker's merged web lens (Bing RSS/HTML, Yahoo US/Japan, Google, DuckDuckGo, Wikipedia, Marginalia); then Brave through Jina Reader |
 | Images | Openverse and Wikimedia Commons |
 | News | Keyword card above results (no news tab): Google News RSS, then Bing News (publisher links only), then BBC top stories |
 
 
-The Web lens scrapes Brave's rendered web results. Brave answers datacenter
-addresses with a captcha, so the browser asks Jina Reader to render the page
-and parses the result blocks itself. The query goes from the reader's browser
-to Jina, which keeps the Worker's shared address out of the request. Jina's
-free tier allows about 20 renders a minute, and the page remembers each query
-for the session.
+The Web lens runs the fast engines together and returns as soon as one or two
+answer, so a slow or blocked provider does not hold up the page. The fast set
+is Bing RSS and HTML, Yahoo (US and Japan), Google and DuckDuckGo. Yahoo Japan
+is a useful Google-backed fallback when Google itself serves a JavaScript
+challenge. If the fast set all fails, the Worker tries Dogpile, Marginalia,
+Wikipedia and finally the old Brave-through-Jina reader.
 
-No provider needs an API key. Brave sometimes shows Jina's reader a captcha
-and Jina's free tier can answer 429; the page retries once, then asks the
-Worker for the same query. Dogpile is not called from the page: its endpoint
-sends no CORS headers, so a browser request can never read the answer. The
-Worker calls Dogpile server-side instead, where CORS does not apply.
+No provider needs an API key. Bing RSS is the most reliable server-side source;
+it returns plain XML, so the Worker reads titles, links and descriptions
+without a browser. Bing's HTML and redirect links are decoded back to the
+publisher. Yahoo's US page and Yahoo Japan are parsed separately, and Yahoo
+redirects (`r.search.yahoo.com/.../RU=...`) are unwrapped. Google and
+DuckDuckGo are parsed when they return HTML instead of a challenge. The Worker
+does not retry a blocked provider on every request; it moves on to the next
+engine.
 
-The Worker scrapes Bing (`https://www.bing.com/search?q=...&first=...`) and
-merges it with Wikipedia, its RSS feeds, Marginalia and, when the page is
-thin, Brave through Jina and Dogpile. Bing renders its results in plain HTML,
-so no reader proxy is involved; the Worker decodes Bing's
-`bing.com/ck/a?u=a1<base64>` redirects back to the real URLs. Bing answers
-datacenter addresses, which is why it is the server-side lens. It answers
-`first=11` with the first page again for anything that is not a real browser,
-so this fallback has one page of results and no next page.
+Dogpile is not called from the page: its endpoint sends no CORS headers, so a
+browser request can never read the answer. The Worker calls Dogpile server-side
+instead, where CORS does not apply. Brave through Jina Reader is the last
+fallback; if its reader answers 401 or a captcha, the other engines have
+already had a turn.
 
-Only if both are blocked does the page ask the user to try again. The
+Only if every engine is blocked does the page ask the user to try again. The
 Worker's image sources can also throttle; the rest still answer.
 
 Every list is cleaned and ranked before it is shown. Tracking parameters such
@@ -54,7 +53,7 @@ earns points for covering the query words, for a matching title and URL, for an
 authoritative host, and for the site the query names. Spam farms, aggregator
 wrappers, login pages on other queries and social pages are pushed down, while
 reference, health, science, weather, review and coding sources rise for the
-matching intent. One site is capped at two results so a single domain cannot
+matching intent. One site is capped at three results so a single domain cannot
 fill the page. Weather and recipe queries drop results for the wrong place or
 dish, and a result that matches almost none of the query is dropped instead of
 being shown as a false answer.
@@ -145,8 +144,9 @@ sent (`ai.html?ask=...`), the same mode as Yophuim's new tab.
 
 ```
 GET  /api/search?q=&tab=&page=   image lens, and the Web lens for
-                                  API clients and the page's last fallback
-                                  (Brave through Jina Reader, Dogpile, Bing)
+                                  API clients and the page
+                                  (Bing RSS/HTML, Yahoo US/Japan, Google,
+                                  DuckDuckGo, then Dogpile/Marginalia/Wikipedia)
 GET  /api/me                     verify a Yoph account token
 GET  /api/history                signed-in search history
 POST /api/history                add one query
@@ -167,8 +167,8 @@ cd worker && npm install
 npx wrangler dev                      # the Worker on :8787
 ```
 
-From the repository root, `npm test` runs the ranking tests against the
-common-search fixtures in `tests/fixtures/`.
+From the repository root, `npm test` runs the ranking and provider-parser
+tests. Ranking cases use the common-search fixtures in `tests/fixtures/`.
 
 Deploy the Worker with
 `CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... npx wrangler deploy`.

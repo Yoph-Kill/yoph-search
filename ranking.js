@@ -135,7 +135,7 @@ const GENERIC_TERMS = new Set((
   "download news weather price prices cost buy shop deal deals login sign " +
   "signin signup official site website info define definition meaning means " +
   "synonym synonyms antonym antonyms translate translation translated " +
-  "reviewed tested compare comparison versus vs"
+  "reviewed tested compare comparison versus vs history"
 ).split(" "));
 
 const SPAM_HOST = /(^|\.)(?:pinterest\.[a-z.]+|quora\.com|answers\.com|ehow\.com|slideshare\.net|scribd\.com|coursehero\.com|chegg\.com|brainly\.[a-z.]+|studocu\.com|bartleby\.com|numerade\.com|justanswer\.com|fixya\.com)$/i;
@@ -177,7 +177,7 @@ function normalizeText(value) {
 
 function hasExactTerm(hay, term) {
   if (!term) return false;
-  if (term.length <= 2 && /^[a-z0-9]+$/.test(term)) {
+  if (/^[a-z0-9]+$/.test(term)) {
     return new RegExp("(?:^|[^a-z0-9])" + escapeRe(term) + "(?:$|[^a-z0-9])").test(hay);
   }
   return hay.includes(term);
@@ -374,13 +374,14 @@ function scoreRow(row, index, analysis, options = {}) {
 
   if (!brand && path === "/" && total && cov.matched < total) score -= 2;
   if (/login|sign in|sign-in|signup|sign up|register|account/i.test(lower)) {
-    if (LOGIN_PATH.test(path)) score += 4;
+    if (LOGIN_PATH.test(path)) score += 12;
   } else {
     if (LOGIN_PATH.test(path)) score -= 4;
     if (LOGIN_TEXT.test(title)) score -= 4;
   }
 
   if (LOW_VALUE_PATH.test(path)) score -= 12;
+  if (/^\/search\/?$/i.test(path)) score -= 3;
 
   if (intents.has("weather")) {
     const placeTerms = meaningful.filter((term) => !WEATHER_WORDS.has(term));
@@ -399,7 +400,7 @@ function scoreRow(row, index, analysis, options = {}) {
     }
   }
 
-  if (brand && site === brand && path === "/") score += 2;
+  if (brand && site === brand && path === "/") score += meaningful.length <= 1 ? 2 : -2;
   if (brand && site !== brand && /^(?:home|index)/.test(path) && total && cov.matched < total) score -= 1;
 
   if (analysis.intents.has("news") && /\b(?:2020|2021|2022|2023|2024)\b/.test(title + " " + snippet) && !/\b(?:2025|2026)\b/.test(lower)) {

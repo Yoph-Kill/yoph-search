@@ -1,4 +1,4 @@
-import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v=6";
+import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v=10";
 import { weatherRequest, timeRequest, cryptoRequest } from "./intent.js?v=2";
 
 /* Yoph Search — the browser half.
@@ -479,11 +479,13 @@ import { weatherRequest, timeRequest, cryptoRequest } from "./intent.js?v=2";
   async function webSearch(query, page) {
     const failures = [];
     const asked = providerQuery(query);
-    for (const lens of [braveSearch, workerWebSearch]) {
+    for (const lens of [workerWebSearch, braveSearch]) {
       try {
-        const data = await lens(asked, page);
+        const data = await lens(lens === workerWebSearch ? query : asked, page);
         if (data && Array.isArray(data.results)) {
-          data.results = rankResults(data.results, query, { keepMicrosoft: 2, allowMicrosoftFallback: true });
+          if (lens !== workerWebSearch) {
+            data.results = rankResults(data.results, query, { keepMicrosoft: 2, allowMicrosoftFallback: true });
+          }
           data.more = Boolean(data.more && data.results.length >= 10);
         }
         return data;
@@ -491,7 +493,7 @@ import { weatherRequest, timeRequest, cryptoRequest } from "./intent.js?v=2";
         failures.push(String((err && err.message) || "did not answer").replace(/\s*Try again in a moment\.?$/i, ""));
       }
     }
-    throw new Error(failures[0] + " The backup searches did not answer either. Try again in a moment.");
+    throw new Error("Search is temporarily unavailable. " + (failures[0] || "Try again in a moment."));
   }
 
   /* A Wikipedia article in the top ten is more useful as the summary card
