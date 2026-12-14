@@ -496,7 +496,7 @@ import { weatherRequest, timeRequest, cryptoRequest } from "./intent.js?v=2";
     throw new Error("Search is temporarily unavailable. " + (failures[0] || "Try again in a moment."));
   }
 
-  /* A Wikipedia article in the top ten is more useful as the summary card
+  /* A Wikipedia article in the top five is more useful as the summary card
      than as one more blue link. The card is built first; if it fails, the
      result stays where it was. */
   function wikipediaTitle(row) {
@@ -508,7 +508,7 @@ import { weatherRequest, timeRequest, cryptoRequest } from "./intent.js?v=2";
   }
 
   function wikipediaHit(rows) {
-    for (let index = 0; index < Math.min(rows.length, 10); index += 1) {
+    for (let index = 0; index < Math.min(rows.length, 5); index += 1) {
       const title = wikipediaTitle(rows[index]);
       if (title) return { index, title };
     }
@@ -524,18 +524,32 @@ import { weatherRequest, timeRequest, cryptoRequest } from "./intent.js?v=2";
     const hit = wikipediaHit(data.results);
     if (!hit) return;
     const remaining = data.results.filter((row) => !wikipediaTitle(row));
-    /* Keep ten rows on the page. A summary card is a bonus, not a reason to
-       turn a full result list into nine links. */
-    if (remaining.length < 10) return;
     try {
-      const html = await wikiWidget(hit.title);
+      const [html, extra] = await Promise.all([
+        wikiWidget(hit.title),
+        remaining.length < 10
+          ? webSearch(state.q, state.page + 1).catch(() => null)
+          : Promise.resolve(null),
+      ]);
       if (!html) return;
-      data.results = remaining;
+      data.results = appendUniqueRows(remaining, extra && extra.results);
       widgetSeq += 1;
       widgets.innerHTML = html;
       widgets.hidden = false;
       answering = true;
     } catch (_) { /* leave the ordinary result in place */ }
+  }
+
+  function appendUniqueRows(rows, extra) {
+    const seen = new Set(rows.map((row) => cleanUrl(row.url || row.href || "")));
+    for (const row of extra || []) {
+      const url = cleanUrl(row.url || row.href || "");
+      if (!url || seen.has(url) || wikipediaTitle(row)) continue;
+      seen.add(url);
+      rows.push(row);
+      if (rows.length >= 10) break;
+    }
+    return rows;
   }
 
   async function run() {
