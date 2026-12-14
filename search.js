@@ -1,4 +1,5 @@
 import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v=6";
+import { weatherRequest, timeRequest, cryptoRequest } from "./intent.js?v=1";
 
 /* Yoph Search — the browser half.
  *
@@ -657,7 +658,6 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
      translate wins, then arithmetic, units, money, weather, time, a
      dictionary, news, crypto and finally a Wikipedia summary. A miss costs
      nothing, so a normal search still goes to the web. */
-  const WEATHER_WORDS = /\b(weather|forecast|temperature|temp|rain|raining|snow|snowing|sunny|wind|windy|humidity)\b/i;
   const WEATHER_CODE = {
     0: ["Clear sky", "\u2600\ufe0f"], 1: ["Mostly clear", "\ud83c\udf24\ufe0f"], 2: ["Partly cloudy", "\u26c5"],
     3: ["Overcast", "\u2601\ufe0f"], 45: ["Fog", "\ud83c\udf2b\ufe0f"], 48: ["Rime fog", "\ud83c\udf2b\ufe0f"],
@@ -758,19 +758,6 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
     acre: "ac", ha: "ha", c: "°C", f: "°F", k: "K",
   };
 
-  const CRYPTO = {
-    bitcoin: "bitcoin", btc: "bitcoin", ethereum: "ethereum", eth: "ethereum",
-    solana: "solana", sol: "solana", dogecoin: "dogecoin", doge: "dogecoin",
-    cardano: "cardano", ada: "cardano", ripple: "ripple", xrp: "ripple",
-    litecoin: "litecoin", ltc: "litecoin", polkadot: "polkadot", dot: "polkadot",
-    chainlink: "chainlink", link: "chainlink", avalanche: "avalanche-2", avax: "avalanche-2",
-    tron: "tron", trx: "tron", shiba: "shiba-inu", shib: "shiba-inu",
-    polygon: "matic-network", matic: "matic-network", stellar: "stellar", xlm: "stellar",
-    cosmos: "cosmos", atom: "cosmos", near: "near", aptos: "aptos", apt: "aptos",
-    arbitrum: "arbitrum", arb: "arbitrum", optimism: "optimism", op: "optimism",
-    sui: "sui", toncoin: "the-open-network", ton: "the-open-network",
-    uniswap: "uniswap", uni: "uniswap", pepe: "pepe",
-  };
   const CRYPTO_NAMES = {
     bitcoin: "Bitcoin", ethereum: "Ethereum", solana: "Solana", dogecoin: "Dogecoin",
     cardano: "Cardano", ripple: "XRP", litecoin: "Litecoin", polkadot: "Polkadot",
@@ -1099,24 +1086,6 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
   }
 
   /* weather ---------------------------------------------------------------- */
-  function weatherPlace(query) {
-    const text = String(query || "").replace(new RegExp(WEATHER_WORDS.source, "gi"), " ")
-      .replace(/\b(today|tomorrow|tonight|this week|now|currently|please)\b/gi, " ");
-    const cleaned = text
-      .replace(/^\s*(?:how(?:'s| is)|what(?:'s| is)?|will it|is it|does it)\s+(?:(?:going to|gonna)\s+)?(?:be\s+)?/i, " ")
-      .replace(/^\s*the\s+/i, " ")
-      .replace(/\blike\b/gi, " ")
-      .replace(/^\s*(?:in|for|at|of)\s+/i, " ")
-      .replace(/[?!.]+$/, "")
-      .replace(/\s+/g, " ").trim();
-    return cleaned.slice(0, 60);
-  }
-
-  function weatherRequest(query) {
-    if (!WEATHER_WORDS.test(query)) return null;
-    return { place: weatherPlace(query) };
-  }
-
   async function weatherAt(latitude, longitude, placeName) {
     const params = new URLSearchParams({
       latitude: String(latitude), longitude: String(longitude),
@@ -1190,15 +1159,6 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
   }
 
   /* time ------------------------------------------------------------------- */
-  function timeRequest(query) {
-    const text = String(query || "").trim().replace(/[?!.]+$/, "");
-    if (!/\btime\b/i.test(text)) return null;
-    let place = text.replace(/^.*?\btime\b(?:\s+is\s+it)?(?:\s+(?:in|at))?\s*/i, "").trim();
-    if (/^(?:now|today|here|locally)?$/i.test(place)) place = "";
-    if (/\b(?:magazine|times|zone)\b/i.test(place)) return null;
-    return { place: place.slice(0, 60) };
-  }
-
   async function timeWidget(place) {
     let zone = "";
     let label = "Your time";
@@ -1308,19 +1268,6 @@ import { cleanUrl, displayUrl, providerQuery, rankResults } from "./ranking.js?v
   }
 
   /* crypto ----------------------------------------------------------------- */
-  function cryptoRequest(query) {
-    let text = String(query || "").trim().replace(/[?!.]+$/, "").replace(/,/g, "")
-      .replace(/^(?:price of|how much is|what is|what's)\s+/i, "").trim();
-    let match = text.match(/^([a-z0-9 ]+?)\s+(?:price|worth)(?:\s+(?:in|to)\s+([a-z]{3}))?$/i);
-    if (!match) match = text.match(/^([a-z0-9]+)\s+(?:to|in)\s+([a-z]{3})$/i);
-    if (!match) match = text.match(/^([a-z0-9 ]+)$/i);
-    if (!match) return null;
-    const coin = CRYPTO[match[1].trim().toLowerCase()];
-    if (!coin) return null;
-    const vs = match[2] && FIAT.has(match[2].toUpperCase()) ? match[2].toUpperCase() : "USD";
-    return { coin, vs };
-  }
-
   async function cryptoWidget(request) {
     const params = new URLSearchParams({
       ids: request.coin, vs_currencies: request.vs.toLowerCase(), include_24hr_change: "true",
